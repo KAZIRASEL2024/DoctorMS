@@ -120,6 +120,53 @@ async def ensure_runtime_migrations():
                         except Exception as e:
                             print(f"[DB Startup Migration] Note adding nurse_profiles.{col_name}: {e}")
 
+            # 6. lab_tests table room_number column & backfill
+            if "lab_tests" in tables:
+                existing_lt_cols = {c["name"] for c in inspector.get_columns("lab_tests")}
+                if "room_number" not in existing_lt_cols:
+                    try:
+                        connection.execute(text("ALTER TABLE lab_tests ADD COLUMN room_number VARCHAR(100) DEFAULT 'Room 102 (Pathology Wing)'"))
+                    except Exception as e:
+                        print(f"[DB Startup Migration] Note adding lab_tests.room_number: {e}")
+
+                try:
+                    # Backfill room numbers based on test code / category
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 102 (Pathology & Blood Collection)'
+                        WHERE (category = 'Pathology' OR room_number IS NULL OR room_number = '' OR room_number LIKE '%Pathology%')
+                        AND (test_code IN ('LAB-01', 'LAB-02', 'LAB-07', 'LAB-13', 'LAB-15') OR category = 'Pathology')
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 104 (Clinical Biochemistry Wing)'
+                        WHERE category = 'Biochemistry'
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 108 (Cardiology & ECG Suite)'
+                        WHERE category = 'Cardiology'
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 201 (Digital X-Ray Wing)'
+                        WHERE test_code = 'LAB-08'
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 204 (Ultrasound & USG Suite)'
+                        WHERE test_code = 'LAB-11'
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 208 (Advanced MRI Suite)'
+                        WHERE test_code = 'LAB-12'
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 204 (Radiology & Imaging Wing)'
+                        WHERE category = 'Radiology & Imaging' AND test_code NOT IN ('LAB-08', 'LAB-11', 'LAB-12')
+                    """))
+                    connection.execute(text("""
+                        UPDATE lab_tests SET room_number = 'Room 102 (Diagnostic Wing)'
+                        WHERE room_number IS NULL OR room_number = ''
+                    """))
+                except Exception as e:
+                    print(f"[DB Startup Migration] Note backfilling lab_tests.room_number: {e}")
+
         await conn.run_sync(sync_check)
 
 

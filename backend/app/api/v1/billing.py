@@ -16,6 +16,7 @@ from app.models.doctor import DoctorProfile
 from app.models.tenant import Clinic
 from app.models.user import User, ClinicRole, SystemRole, AuditAction
 from app.models.nurse import NurseBooking
+from app.models.emr import PatientLabReport
 from app.schemas.billing import (
     InvoiceCreate, InvoiceResponse, PaymentCreate, PaymentResponse,
     ConfirmUnitBillRequest, ConfirmPaymentRequest, LineItemBreakdown
@@ -54,17 +55,24 @@ def build_line_items(inv: Invoice, doc_prof: Optional[DoctorProfile] = None) -> 
         res_items = []
         for it in items_list:
             loc = "Main Hospital Facility"
-            if inv.unit:
-                loc = f"Floor {inv.unit.floor or '1'}, {inv.unit.category} Ward • {inv.unit.unit_code}"
-            elif doc_prof and doc_prof.chamber_location:
-                loc = f"{doc_prof.specialization or 'OPD'} • {doc_prof.chamber_location}"
-            elif inv.doctor:
-                loc = "OPD Consultation Chamber 101"
+            desc = it.description
+            if " • " in desc:
+                parts = desc.split(" • ", 1)
+                service_title = parts[0]
+                loc = parts[1]
+            else:
+                service_title = desc
+                if inv.unit:
+                    loc = f"Floor {inv.unit.floor or '1'}, {inv.unit.category} Ward • {inv.unit.unit_code}"
+                elif doc_prof and doc_prof.chamber_location:
+                    loc = f"{doc_prof.specialization or 'OPD'} • {doc_prof.chamber_location}"
+                elif inv.doctor:
+                    loc = "OPD Consultation Chamber 101"
 
             res_items.append(LineItemBreakdown(
-                service=it.description,
+                service=service_title,
                 location=loc,
-                reason=inv.notes or f"Clinical Service: {it.description}",
+                reason=inv.notes or f"Clinical Service: {service_title}",
                 unit_price=float(it.unit_price),
                 qty=it.quantity,
                 total=float(it.total_price)
@@ -268,7 +276,7 @@ async def list_invoices(
 
     if search:
         s = f"%{search.strip()}%"
-        stmt = stmt.join(Patient, Invoice.patient_id == Patient.id).where(
+        stmt = stmt.outerjoin(Patient, Invoice.patient_id == Patient.id).where(
             or_(
                 Invoice.invoice_number.ilike(s),
                 Invoice.description.ilike(s),
@@ -744,6 +752,14 @@ async def confirm_invoice_payment(
     ot_bookings = nb_ot_res.scalars().all()
     for ob in ot_bookings:
         ob.overtime_due_bdt = 0.0
+
+    # Also automatically update linked PatientLabReport items to "Sample Collection Pending"
+    plr_stmt = select(PatientLabReport).where(PatientLabReport.invoice_id == inv.id)
+    plr_res = await db.execute(plr_stmt)
+    lab_reports = plr_res.scalars().all()
+    for lr in lab_reports:
+        if lr.status == "Pending Payment / Sample" or not lr.status:
+            lr.status = "Sample Collection Pending"
 
     await db.commit()
 

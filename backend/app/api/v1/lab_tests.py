@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.models.user import User, SystemRole, ClinicRole, AuditAction
+from app.models.tenant import Clinic
 from app.models.patient import Patient
 from app.models.emr import LabTest, PatientLabReport
 from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemType
@@ -20,6 +21,7 @@ from app.core.deps import get_current_user, log_audit_event
 public_router = APIRouter(prefix="/public/lab-tests", tags=["Public Lab Facilities & Tests"])
 admin_router = APIRouter(prefix="/admin/lab-tests", tags=["Admin Lab Tests Catalog"])
 patient_reports_router = APIRouter(prefix="/admin/patient-lab-reports", tags=["Admin Patient Lab Orders & Reports"])
+lab_orders_router = APIRouter(prefix="/lab-orders", tags=["Lab Orders & Bulk Bookings"])
 
 BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 UPLOAD_DIR = os.path.join(BACKEND_ROOT, "uploads", "patient-lab-reports")
@@ -45,6 +47,7 @@ class LabTestCreateRequest(BaseModel):
     price_bdt: Optional[float] = Field(default=None, ge=0)
     fee_bdt: Optional[float] = Field(default=None, ge=0)
     report_delivery_time: Optional[str] = Field(default=None, max_length=100)
+    room_number: Optional[str] = Field(default=None, max_length=100)
     is_active: bool = Field(default=True)
     description: Optional[str] = Field(default=None, max_length=1000)
 
@@ -59,8 +62,19 @@ class LabTestUpdateRequest(BaseModel):
     price_bdt: Optional[float] = Field(None, ge=0)
     fee_bdt: Optional[float] = Field(None, ge=0)
     report_delivery_time: Optional[str] = Field(None, max_length=100)
+    room_number: Optional[str] = Field(None, max_length=100)
     is_active: Optional[bool] = None
     description: Optional[str] = None
+
+
+class LabBulkOrderRequest(BaseModel):
+    test_ids: List[str] = Field(..., min_length=1, description="List of Lab Test IDs to book")
+    patient_id: Optional[str] = Field(default=None, description="Target patient ID or MRN (for staff booking)")
+    patient_name: Optional[str] = Field(default=None, description="Walk-in patient name if not yet registered")
+    patient_phone: Optional[str] = Field(default=None, description="Walk-in patient contact phone")
+    patient_mrn: Optional[str] = Field(default=None, description="Known MRN")
+    ordered_by: Optional[str] = Field(default=None, description="Doctor or ordering staff")
+    notes: Optional[str] = Field(default=None, description="Optional clinical or cashier notes")
 
 
 class AssignLabTestRequest(BaseModel):
@@ -91,6 +105,7 @@ def serialize_lab_test(t: LabTest) -> dict:
         "sample_type": t.sample_type,
         "price_bdt": float(t.price_bdt) if t.price_bdt is not None else 0.0,
         "report_delivery_time": t.report_delivery_time,
+        "room_number": getattr(t, "room_number", None) or "Room 102 (Pathology Wing)",
         "is_active": t.is_active,
         "description": t.description or "",
         "created_at": t.created_at.isoformat() if t.created_at else None,
@@ -257,6 +272,8 @@ async def create_lab_test(
     else:
         test_code = provided_code
 
+    room_number = (payload.room_number or ("Room 104 (Clinical Biochemistry Wing)" if category == "Biochemistry" else "Room 108 (Cardiology & ECG Suite)" if category == "Cardiology" else "Room 204 (Radiology & Imaging Wing)" if "Radiology" in category else "Room 102 (Pathology & Blood Collection)")).strip()
+
     new_test = LabTest(
         test_code=test_code,
         test_name=test_name,
@@ -264,6 +281,7 @@ async def create_lab_test(
         sample_type=sample_type,
         price_bdt=price_bdt,
         report_delivery_time=report_delivery_time,
+        room_number=room_number,
         is_active=payload.is_active,
         description=description,
     )
@@ -336,6 +354,8 @@ async def update_lab_test(
         test.price_bdt = price
     if payload.report_delivery_time is not None:
         test.report_delivery_time = payload.report_delivery_time.strip()
+    if payload.room_number is not None:
+        test.room_number = payload.room_number.strip()
     if payload.is_active is not None:
         test.is_active = payload.is_active
     if payload.description is not None:
@@ -696,3 +716,293 @@ async def upload_patient_lab_report_file(
     )
 
     return serialize_patient_lab_report(report)
+
+
+# =========================================================================
+# MULTI-TEST BULK LAB BOOKING & INSTANT INVOICE GENERATION
+# =========================================================================
+
+@lab_orders_router.post("/bulk", status_code=status.HTTP_201_CREATED)
+async def create_bulk_lab_order(
+    payload: LabBulkOrderRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Multi-Test Lab Booking and Instant Invoice Generation Endpoint.
+    Accessible to: PATIENT, RECEPTIONIST, SUPER_ADMIN, CLINIC_ADMIN, etc.
+    1. Resolves patient (either current logged-in patient or selected patient / walk-in).
+    2. Resolves selected LabTests.
+    3. Generates a combined Invoice with payment_status = 'Due', itemized tests & room numbers.
+    4. Creates corresponding PatientLabReport records (status = 'Pending Payment / Sample').
+    5. Returns newly created Invoice details.
+    """
+    if not payload.test_ids or len(payload.test_ids) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one diagnostic lab test must be selected."
+        )
+
+    # 1. Determine user role and resolve patient
+    user_role = (
+        current_user.system_role.value
+        if hasattr(current_user.system_role, "value")
+        else str(current_user.system_role)
+    ).upper()
+
+    # Get default clinic if any
+    c_res = await db.execute(select(Clinic).limit(1))
+    clinic = c_res.scalar_one_or_none()
+
+    patient: Optional[Patient] = None
+
+    if user_role == "PATIENT":
+        # Resolve patient profile linked to current_user
+        p_res = await db.execute(select(Patient).where(Patient.user_id == current_user.id, Patient.is_deleted == False))
+        patient = p_res.scalar_one_or_none()
+
+        if not patient:
+            # Auto-register patient profile for logged-in user
+            count_res = await db.execute(select(func.count(Patient.id)))
+            total_p = (count_res.scalar() or 0) + 1
+            today_year = datetime.date.today().year
+            mrn = f"MRN-{today_year}-{total_p:05d}"
+
+            first_name = current_user.first_name or "Patient"
+            last_name = current_user.last_name or ""
+            phone = current_user.phone or "01700000000"
+
+            patient = Patient(
+                clinic_id=clinic.id if clinic else None,
+                user_id=current_user.id,
+                mrn=mrn,
+                first_name=first_name,
+                last_name=last_name,
+                phone=phone,
+                email=current_user.email,
+            )
+            db.add(patient)
+            await db.flush()
+    else:
+        # Staff booking: Receptionist, Super Admin, etc.
+        if payload.patient_id and payload.patient_id.strip():
+            clean_pid = payload.patient_id.strip()
+            # Try UUID
+            try:
+                puuid = uuid.UUID(clean_pid)
+                p_res = await db.execute(select(Patient).where(Patient.id == puuid))
+                patient = p_res.scalar_one_or_none()
+            except (ValueError, TypeError):
+                pass
+
+            # Try MRN
+            if not patient:
+                p_res = await db.execute(select(Patient).where(func.lower(Patient.mrn) == clean_pid.lower()))
+                patient = p_res.scalar_one_or_none()
+
+            # Try Phone
+            if not patient:
+                p_res = await db.execute(select(Patient).where(Patient.phone == clean_pid))
+                patient = p_res.scalar_one_or_none()
+
+        # If not found via patient_id, try patient_mrn
+        if not patient and payload.patient_mrn and payload.patient_mrn.strip():
+            p_res = await db.execute(select(Patient).where(func.lower(Patient.mrn) == payload.patient_mrn.strip().lower()))
+            patient = p_res.scalar_one_or_none()
+
+        # If not found, try patient_phone
+        if not patient and payload.patient_phone and payload.patient_phone.strip():
+            p_res = await db.execute(select(Patient).where(Patient.phone == payload.patient_phone.strip()))
+            patient = p_res.scalar_one_or_none()
+
+        # If still not found and walk-in details provided, auto-create patient
+        if not patient and (payload.patient_name or payload.patient_phone):
+            raw_name = (payload.patient_name or "Walk-in Patient").strip()
+            parts = raw_name.split(" ", 1)
+            first_name = parts[0]
+            last_name = parts[1] if len(parts) > 1 else ""
+
+            count_res = await db.execute(select(func.count(Patient.id)))
+            total_p = (count_res.scalar() or 0) + 1
+            today_year = datetime.date.today().year
+            mrn = payload.patient_mrn or f"MRN-{today_year}-{total_p:05d}"
+
+            patient = Patient(
+                clinic_id=clinic.id if clinic else None,
+                mrn=mrn,
+                first_name=first_name,
+                last_name=last_name,
+                phone=payload.patient_phone or "01700000000",
+            )
+            db.add(patient)
+            await db.flush()
+
+        if not patient:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Patient could not be identified. Please select an existing patient or provide patient contact details."
+            )
+
+    # 2. Resolve requested lab tests
+    tests: List[LabTest] = []
+    seen_ids = set()
+    for tid_raw in payload.test_ids:
+        tid_str = str(tid_raw).strip()
+        test_obj = None
+
+        # UUID lookup
+        try:
+            tuuid = uuid.UUID(tid_str)
+            t_res = await db.execute(select(LabTest).where(LabTest.id == tuuid))
+            test_obj = t_res.scalar_one_or_none()
+        except (ValueError, TypeError):
+            pass
+
+        # Code lookup
+        if not test_obj:
+            t_res = await db.execute(select(LabTest).where(func.lower(LabTest.test_code) == tid_str.lower()))
+            test_obj = t_res.scalar_one_or_none()
+
+        # Name lookup
+        if not test_obj:
+            t_res = await db.execute(select(LabTest).where(func.lower(LabTest.test_name) == tid_str.lower()))
+            test_obj = t_res.scalar_one_or_none()
+
+        if test_obj and test_obj.id not in seen_ids:
+            seen_ids.add(test_obj.id)
+            tests.append(test_obj)
+
+    if not tests:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="None of the selected diagnostic tests could be found in the catalog."
+        )
+
+    # 3. Calculate total and build itemization
+    total_bdt = sum(float(t.price_bdt if t.price_bdt is not None else 0.0) for t in tests)
+    today = datetime.date.today()
+
+    # Generate sequential invoice number: INV-LAB-YYYYMM-XXXX
+    inv_count_res = await db.execute(select(func.count(Invoice.id)))
+    inv_num = (inv_count_res.scalar() or 0) + 1
+    invoice_number = f"INV-LAB-{today.strftime('%Y%m')}-{inv_num:04d}"
+
+    test_codes_summary = ", ".join(t.test_code for t in tests)
+    test_names_summary = ", ".join(t.test_name for t in tests)
+
+    # 4. Create Invoice
+    invoice = Invoice(
+        clinic_id=patient.clinic_id or (clinic.id if clinic else None),
+        patient_id=patient.id,
+        invoice_number=invoice_number,
+        status=InvoiceStatus.ISSUED,
+        issue_date=today,
+        due_date=today,
+        subtotal=total_bdt,
+        discount_amount=0.0,
+        tax_rate_percent=0.0,
+        tax_amount=0.0,
+        total_amount=total_bdt,
+        paid_amount=0.0,
+        balance_amount=total_bdt,
+        amount_bdt=total_bdt,
+        due_amount_bdt=total_bdt,
+        paid_amount_bdt=0.0,
+        payment_status="Due",
+        bill_type="Lab Diagnostic Tests",
+        description=f"Lab Diagnostic Package ({len(tests)} Tests): {test_codes_summary}",
+        notes=payload.notes or f"Diagnostic Order for {patient.first_name} {patient.last_name} ({patient.mrn}). Tests: {test_names_summary}",
+    )
+    db.add(invoice)
+    await db.flush()
+
+    # 5. Add line items to Invoice
+    for t in tests:
+        room = getattr(t, "room_number", None) or "Room 102 (Pathology Wing)"
+        inv_item = InvoiceItem(
+            clinic_id=invoice.clinic_id,
+            invoice_id=invoice.id,
+            item_type=InvoiceItemType.LAB_TEST,
+            description=f"{t.test_name} [{t.test_code}] • {room}",
+            quantity=1,
+            unit_price=float(t.price_bdt),
+            total_price=float(t.price_bdt),
+        )
+        db.add(inv_item)
+
+    # 6. Create PatientLabReport entries
+    rep_count_res = await db.execute(select(func.count(PatientLabReport.id)))
+    rep_count = (rep_count_res.scalar() or 0)
+
+    ordering_name = (
+        payload.ordered_by
+        or (f"{current_user.first_name} {current_user.last_name}".strip() if user_role != "PATIENT" else "Self-Requested / Patient Portal")
+    )
+
+    for i, t in enumerate(tests):
+        order_code = f"RPT-{today.year}-{(rep_count + i + 1):04d}"
+        report = PatientLabReport(
+            clinic_id=invoice.clinic_id,
+            order_code=order_code,
+            patient_id=patient.id,
+            patient_name=f"{patient.first_name} {patient.last_name}".strip(),
+            patient_mrn=patient.mrn,
+            lab_test_id=t.id,
+            test_name=t.test_name,
+            test_code=t.test_code,
+            fee_bdt=float(t.price_bdt),
+            ordered_by_doctor=ordering_name,
+            status="Pending Payment / Sample",
+            invoice_id=invoice.id,
+        )
+        db.add(report)
+
+    await db.commit()
+    await db.refresh(invoice)
+
+    # 7. Safe Audit Logging
+    await log_audit_event(
+        db=db,
+        user=current_user,
+        action=AuditAction.CREATE,
+        resource_type="Invoice",
+        resource_id=str(invoice.invoice_number),
+        clinic_id=invoice.clinic_id,
+        patient_id=patient.id,
+        action_title="Generated Multi-Test Lab Invoice",
+        details=f"Generated Invoice #{invoice.invoice_number} for ৳{total_bdt:,.2f} ({len(tests)} tests) for {patient.first_name} {patient.last_name} ({patient.mrn})"
+    )
+
+    # 8. Return comprehensive payload
+    return {
+        "id": str(invoice.id),
+        "invoice_id": str(invoice.id),
+        "invoice_number": invoice.invoice_number,
+        "patient_id": str(patient.id),
+        "patient_name": f"{patient.first_name} {patient.last_name}".strip(),
+        "patient_mrn": patient.mrn or "",
+        "patient_phone": patient.phone or "",
+        "patient_address": getattr(patient, "address_line", "") or "",
+        "amount_bdt": total_bdt,
+        "paid_amount_bdt": 0.0,
+        "due_amount_bdt": total_bdt,
+        "payment_status": "Due",
+        "bill_type": "Lab Diagnostic Tests",
+        "description": invoice.description,
+        "notes": invoice.notes,
+        "issue_date": str(today),
+        "created_at": invoice.created_at.isoformat() if invoice.created_at else datetime.datetime.now().isoformat(),
+        "itemized_tests": [
+            {
+                "test_id": str(t.id),
+                "test_code": t.test_code,
+                "test_name": t.test_name,
+                "category": t.category,
+                "room_number": getattr(t, "room_number", None) or "Room 102",
+                "price_bdt": float(t.price_bdt),
+                "report_delivery_time": t.report_delivery_time,
+            }
+            for t in tests
+        ],
+        "message": f"Successfully created Lab Diagnostic Invoice {invoice_number} for {len(tests)} test(s)."
+    }

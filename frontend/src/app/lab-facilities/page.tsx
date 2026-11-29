@@ -2,16 +2,18 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
+import { useAuth } from "@/lib/auth-context";
+import { useBranding } from "@/lib/branding-context";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { BackButton } from "@/components/ui/back-button";
-import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   FlaskConical,
   Search,
   Clock,
-  Filter,
   ShieldCheck,
   CheckCircle2,
   Calendar,
@@ -22,7 +24,18 @@ import {
   Activity,
   X,
   Building,
-  Info,
+  Check,
+  Plus,
+  Trash2,
+  Printer,
+  FileText,
+  User,
+  UserPlus,
+  ChevronUp,
+  ChevronDown,
+  AlertTriangle,
+  Receipt,
+  CheckCheck,
 } from "lucide-react";
 
 interface LabTestItem {
@@ -33,8 +46,17 @@ interface LabTestItem {
   sample_type: string;
   price_bdt: number;
   report_delivery_time: string;
+  room_number?: string;
   is_active: boolean;
   description?: string;
+}
+
+interface PatientOption {
+  id: string;
+  first_name: string;
+  last_name: string;
+  mrn: string;
+  phone: string;
 }
 
 const CATEGORIES = [
@@ -46,9 +68,37 @@ const CATEGORIES = [
 ];
 
 export default function LabFacilitiesPage() {
+  const router = useRouter();
+  const { user, currentRole } = useAuth();
   const { settings } = useBranding();
+
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All Tests");
+
+  // Selection & Booking State
+  const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
+  const [isSummaryExpanded, setIsSummaryExpanded] = useState(true);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createdInvoiceSlip, setCreatedInvoiceSlip] = useState<any | null>(null);
+
+  // Staff patient selection state
+  const [selectedPatientId, setSelectedPatientId] = useState("");
+  const [isWalkIn, setIsWalkIn] = useState(false);
+  const [walkInName, setWalkInName] = useState("");
+  const [walkInPhone, setWalkInPhone] = useState("");
+  const [patientFilterTerm, setPatientFilterTerm] = useState("");
+
+  // Role Checks
+  const roleStr = (currentRole || user?.role || user?.system_role || "").toUpperCase();
+  const isPatient = roleStr === "PATIENT";
+  const isStaff =
+    roleStr === "RECEPTIONIST" ||
+    roleStr === "SUPER_ADMIN" ||
+    roleStr === "CLINIC_ADMIN" ||
+    roleStr === "ADMIN" ||
+    roleStr === "LAB_ASSISTANT";
+  const canBook = isPatient || isStaff;
 
   // Query active lab tests
   const { data: tests = [], isLoading } = useQuery<LabTestItem[]>({
@@ -56,7 +106,14 @@ export default function LabFacilitiesPage() {
     queryFn: () => apiClient<LabTestItem[]>("/public/lab-tests"),
   });
 
-  // Client-side filtering for instantaneous reactivity
+  // Query patient options for Receptionist / Admin booking
+  const { data: patients = [] } = useQuery<PatientOption[]>({
+    queryKey: ["staff-booking-patients"],
+    queryFn: () => apiClient<PatientOption[]>("/patients?limit=100"),
+    enabled: isStaff,
+  });
+
+  // Client-side filtering for tests
   const filteredTests = useMemo(() => {
     return tests.filter((test) => {
       // Category filter
@@ -75,7 +132,8 @@ export default function LabFacilitiesPage() {
         const matchesSample = test.sample_type?.toLowerCase().includes(q);
         const matchesCat = test.category?.toLowerCase().includes(q);
         const matchesDesc = test.description?.toLowerCase().includes(q);
-        return matchesName || matchesCode || matchesSample || matchesCat || matchesDesc;
+        const matchesRoom = test.room_number?.toLowerCase().includes(q);
+        return matchesName || matchesCode || matchesSample || matchesCat || matchesDesc || matchesRoom;
       }
 
       return true;
@@ -91,30 +149,127 @@ export default function LabFacilitiesPage() {
     return counts;
   }, [tests]);
 
+  // Selected tests objects and grand total
+  const selectedTests = useMemo(() => {
+    return tests.filter((t) => selectedTestIds.includes(t.id));
+  }, [tests, selectedTestIds]);
+
+  const grandTotalBdt = useMemo(() => {
+    return selectedTests.reduce((acc, t) => acc + Number(t.price_bdt || 0), 0);
+  }, [selectedTests]);
+
+  // Filtered patients for staff dropdown
+  const filteredPatients = useMemo(() => {
+    if (!patientFilterTerm.trim()) return patients;
+    const q = patientFilterTerm.toLowerCase();
+    return patients.filter((p) => {
+      const name = `${p.first_name} ${p.last_name}`.toLowerCase();
+      const mrn = (p.mrn || "").toLowerCase();
+      const phone = (p.phone || "").toLowerCase();
+      return name.includes(q) || mrn.includes(q) || phone.includes(q);
+    });
+  }, [patients, patientFilterTerm]);
+
+  // Toggle test selection
+  const toggleTestSelection = (testId: string) => {
+    if (!canBook) return;
+    setErrorMsg(null);
+    setSelectedTestIds((prev) =>
+      prev.includes(testId) ? prev.filter((id) => id !== testId) : [...prev, testId]
+    );
+  };
+
+  // Submit multi-test order
+  const handleCreateOrder = async () => {
+    if (selectedTestIds.length === 0) return;
+
+    if (isStaff) {
+      if (!isWalkIn && !selectedPatientId) {
+        setErrorMsg("Please select a registered patient or switch to Walk-in Patient.");
+        return;
+      }
+      if (isWalkIn && !walkInName.trim()) {
+        setErrorMsg("Please enter the walk-in patient's full name.");
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+    setErrorMsg(null);
+
+    try {
+      const payload: any = {
+        test_ids: selectedTestIds,
+      };
+
+      if (isStaff) {
+        if (isWalkIn) {
+          payload.patient_name = walkInName.trim();
+          payload.patient_phone = walkInPhone.trim() || undefined;
+        } else {
+          payload.patient_id = selectedPatientId;
+        }
+      }
+
+      const res = await apiClient<any>("/lab-orders/bulk", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
+      setCreatedInvoiceSlip(res);
+      setSelectedTestIds([]);
+    } catch (err: any) {
+      console.error("Failed to generate lab order", err);
+      setErrorMsg(err.message || "Could not generate invoice. Please try again.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col font-sans selection:bg-emerald-100 selection:text-emerald-900">
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans selection:bg-emerald-100 selection:text-emerald-900 pb-36">
       <PublicNavbar settings={settings} />
 
-      {/* Hero / Header Section with Glassy styling */}
-      <section className="relative pt-12 pb-14 bg-gradient-to-b from-emerald-900 via-slate-900 to-slate-900 text-white overflow-hidden">
-        {/* Subtle decorative background circles */}
+      {/* Hero / Header Section */}
+      <section className="relative pt-12 pb-14 bg-gradient-to-b from-emerald-950 via-slate-900 to-slate-900 text-white overflow-hidden">
         <div className="absolute top-0 right-1/4 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute -bottom-10 left-10 w-72 h-72 bg-emerald-600/15 rounded-full blur-2xl pointer-events-none" />
 
         <div className="max-w-7xl mx-auto px-6 relative z-10">
-          <div className="flex items-center gap-3 mb-6">
-            <BackButton fallbackHref="/" className="bg-white/10 hover:bg-white/20 text-white border-white/15" />
-            <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-              Diagnostic & Pathology Directory
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+            <div className="flex items-center gap-3">
+              <BackButton fallbackHref="/" className="bg-white/10 hover:bg-white/20 text-white border-white/15" />
+              <span className="text-xs font-semibold px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1.5">
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Central Diagnostic & Pathology Wing</span>
+              </span>
+            </div>
+
+            {/* Role indicator badge */}
+            {canBook ? (
+              <div className="flex items-center gap-2 bg-emerald-900/60 border border-emerald-500/40 px-3.5 py-1.5 rounded-xl text-xs text-emerald-200">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                <span>
+                  Multi-Test Booking Active as <strong>{isPatient ? "Patient" : roleStr}</strong>
+                </span>
+              </div>
+            ) : (
+              <Link
+                href="/login?redirect=/lab-facilities"
+                className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-white bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-xl border border-white/15 transition"
+              >
+                <User className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Sign in to book multiple tests & generate invoices</span>
+              </Link>
+            )}
           </div>
 
           <div className="max-w-3xl">
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold tracking-tight text-white leading-tight">
-              Hospital Lab Facilities & Diagnostic Tests
+              Hospital Diagnostic Tests & Lab Facilities
             </h1>
             <p className="text-base sm:text-lg text-slate-300 mt-4 leading-relaxed">
-              Explore our comprehensive catalog of laboratory investigations, certified automated pathology profiles, and digital imaging services with transparent BDT pricing (৳) and guaranteed turnaround times.
+              Explore our laboratory investigations with exact Diagnostic Room Numbers, transparent BDT rates (৳), and same-day turnaround times. {canBook ? "Click any test card to select and generate an instant Accounts Due Invoice." : ""}
             </p>
           </div>
 
@@ -125,7 +280,7 @@ export default function LabFacilitiesPage() {
               <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1 tabular-nums">
                 {tests.length || 15}+
               </div>
-              <div className="text-[11px] text-emerald-400 mt-0.5">Automated Diagnostics</div>
+              <div className="text-[11px] text-emerald-400 mt-0.5">Automated Profiles</div>
             </div>
 
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
@@ -135,31 +290,44 @@ export default function LabFacilitiesPage() {
             </div>
 
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
-              <div className="text-xs text-slate-300 uppercase tracking-wider font-semibold">Pricing Standard</div>
+              <div className="text-xs text-slate-300 uppercase tracking-wider font-semibold">Regulated Pricing</div>
               <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1">৳ BDT</div>
-              <div className="text-[11px] text-emerald-400 mt-0.5">Transparent & Regulated</div>
+              <div className="text-[11px] text-emerald-400 mt-0.5">Official Cashier Rates</div>
             </div>
 
             <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
-              <div className="text-xs text-slate-300 uppercase tracking-wider font-semibold">Digital Delivery</div>
-              <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1">Online EMR</div>
-              <div className="text-[11px] text-emerald-400 mt-0.5">Instant PDF Access</div>
+              <div className="text-xs text-slate-300 uppercase tracking-wider font-semibold">Accounts Desk</div>
+              <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1">Proof Slip</div>
+              <div className="text-[11px] text-emerald-400 mt-0.5">Instant Due Invoice</div>
             </div>
           </div>
         </div>
       </section>
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-6 -mt-6 pb-20 w-full relative z-20 space-y-6">
-        {/* Search & Filter Glassy Container */}
-        <div className="bg-white/90 backdrop-blur-md p-5 rounded-2xl border border-slate-200/90 shadow-lg space-y-4">
+      <main className="max-w-7xl mx-auto px-6 -mt-6 w-full relative z-20 space-y-6">
+        {/* Informational booking hint for non-booking roles */}
+        {!canBook && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-2xl p-4 shadow-sm flex items-start gap-3">
+            <Sparkles className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm">
+              <strong className="font-bold">Online Test Booking & Instant Invoicing:</strong> Patients and Receptionists can select multiple diagnostic investigations, view designated room numbers, and generate a printable Due Invoice Slip to present at the Accounts Cash Counter.{" "}
+              <Link href="/login?redirect=/lab-facilities" className="font-bold underline text-emerald-800 hover:text-emerald-950">
+                Sign in as Patient or Receptionist
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {/* Search & Category Filter Glassy Container */}
+        <div className="bg-white/95 backdrop-blur-md p-5 rounded-2xl border border-slate-200/90 shadow-md space-y-4">
           <div className="relative">
             <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search by Test Name (e.g., CBC, HbA1c, X-Ray, ECG, Lipid), Code (LAB-01), or Sample Type (Blood, Urine)..."
+              placeholder="Search by Test Name (e.g., CBC, HbA1c, X-Ray, ECG, Lipid), Code (LAB-01), Room Number (Room 102), or Sample Type..."
               className="w-full pl-12 pr-10 py-3.5 bg-slate-50 border border-slate-200 rounded-xl text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
             />
             {searchTerm && (
@@ -208,7 +376,7 @@ export default function LabFacilitiesPage() {
           <div className="flex items-center justify-between text-xs text-slate-500 px-1">
             <span>
               Showing <strong className="text-slate-900">{filteredTests.length}</strong> of{" "}
-              {tests.length} diagnostic investigations
+              {tests.length} diagnostic investigations {canBook ? "• Tap card to select" : ""}
             </span>
             <span>Fee in Bangladeshi Taka (৳ BDT)</span>
           </div>
@@ -237,6 +405,8 @@ export default function LabFacilitiesPage() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredTests.map((test) => {
+                const isSelected = selectedTestIds.includes(test.id);
+
                 const isPathology = test.category === "Pathology";
                 const isBiochem = test.category === "Biochemistry";
                 const isRadiology = test.category === "Radiology & Imaging";
@@ -255,28 +425,58 @@ export default function LabFacilitiesPage() {
                 return (
                   <div
                     key={test.id}
-                    className="bg-white/85 backdrop-blur-md rounded-2xl border border-slate-200/90 p-5 shadow-xs hover:shadow-md hover:border-emerald-400/80 transition-all flex flex-col justify-between group"
+                    onClick={() => toggleTestSelection(test.id)}
+                    className={`rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between group relative ${
+                      canBook ? "cursor-pointer select-none" : ""
+                    } ${
+                      isSelected
+                        ? "bg-emerald-50/40 border-2 border-emerald-600 shadow-md ring-2 ring-emerald-500/20"
+                        : "bg-white border border-slate-200/90 hover:shadow-md hover:border-emerald-400"
+                    }`}
                   >
                     <div>
-                      {/* Top Badges */}
+                      {/* Top Badges & Selection Checkbox */}
                       <div className="flex items-center justify-between gap-2 mb-2.5">
-                        <span className="font-mono text-xs font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200/60">
-                          {test.test_code}
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${categoryBadgeClass}`}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            {test.test_code}
+                          </span>
+                          <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border truncate ${categoryBadgeClass}`}>
                             {test.category}
                           </span>
                         </div>
+
+                        {/* Interactive Checkbox Badge */}
+                        {canBook && (
+                          <div
+                            className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all shrink-0 ${
+                              isSelected
+                                ? "bg-emerald-600 text-white shadow-xs"
+                                : "border-2 border-slate-300 group-hover:border-emerald-500 text-transparent"
+                            }`}
+                          >
+                            <Check className={`w-3.5 h-3.5 stroke-[3] ${isSelected ? "opacity-100" : "opacity-0"}`} />
+                          </div>
+                        )}
                       </div>
 
                       {/* Test Title */}
-                      <h3 className="text-base font-bold text-slate-900 group-hover:text-emerald-600 transition-colors leading-snug">
+                      <h3
+                        className={`text-base font-bold leading-snug transition-colors ${
+                          isSelected ? "text-emerald-900" : "text-slate-900 group-hover:text-emerald-700"
+                        }`}
+                      >
                         {test.test_name}
                       </h3>
 
+                      {/* Diagnostic Room Badge */}
+                      <div className="flex items-center gap-1.5 text-xs text-slate-800 font-semibold bg-slate-100/90 px-2.5 py-1 rounded-lg border border-slate-200 mt-2.5">
+                        <Building className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span className="truncate">{test.room_number || "Room 102 (Pathology Wing)"}</span>
+                      </div>
+
                       {/* Sample Type */}
-                      <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-1.5">
+                      <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-2">
                         <Droplet className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                         <span>Sample: </span>
                         <span className="font-semibold text-slate-700">{test.sample_type}</span>
@@ -303,7 +503,7 @@ export default function LabFacilitiesPage() {
                         <div className="font-mono font-extrabold text-lg text-slate-900 tabular-nums">
                           ৳{Number(test.price_bdt).toLocaleString(undefined, { minimumFractionDigits: 0 })}
                         </div>
-                        <span className="text-[10px] text-slate-600 font-sans">Official Rate</span>
+                        <span className="text-[10px] text-slate-500 font-sans">Official Rate</span>
                       </div>
                     </div>
                   </div>
@@ -313,7 +513,7 @@ export default function LabFacilitiesPage() {
           )}
         </div>
 
-        {/* Hospital Pathology & Diagnostic Commitment Card */}
+        {/* Hospital Central Commitment Card */}
         <div className="bg-white/80 backdrop-blur-md rounded-2xl border border-slate-200/90 p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -321,7 +521,7 @@ export default function LabFacilitiesPage() {
               <h4 className="font-bold text-base text-slate-900">Need a Specific Pathology or Radiology Workup?</h4>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
-              Our central clinical laboratory accepts walk-in samples and scheduled investigations 24 hours a day, 7 days a week. For home sample collection or special instructions, contact our diagnostic helpdesk.
+              Our central diagnostic wing operates 24/7. Emergency pathology reports and routine investigations are processed under strict quality standards with digital PDF reports stored directly in your EMR portal.
             </p>
           </div>
 
@@ -345,6 +545,365 @@ export default function LabFacilitiesPage() {
           </div>
         </div>
       </main>
+
+      {/* ========================================================================= */}
+      {/* LIVE FLOATING SELECTION SUMMARY DRAWER (>= 1 test selected)               */}
+      {/* ========================================================================= */}
+      {canBook && selectedTestIds.length > 0 && (
+        <div className="fixed bottom-4 left-3 right-3 sm:left-6 sm:right-6 max-w-4xl mx-auto z-40 bg-slate-950/95 text-white backdrop-blur-md rounded-3xl p-4 sm:p-5 shadow-2xl border border-emerald-500/30 flex flex-col gap-3 animate-in slide-in-from-bottom duration-300">
+          {/* Summary Header */}
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                {selectedTestIds.length}
+              </div>
+              <div>
+                <span className="font-bold text-sm sm:text-base text-white">
+                  {selectedTestIds.length} Diagnostic Test{selectedTestIds.length > 1 ? "s" : ""} Selected
+                </span>
+                <span className="text-[11px] text-slate-400 block sm:inline sm:ml-2">
+                  (Ready to Generate Due Invoice)
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="text-right">
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider block">Total Payable</span>
+                <span className="font-mono font-extrabold text-lg sm:text-xl text-emerald-400 tabular-nums">
+                  ৳{grandTotalBdt.toLocaleString(undefined, { minimumFractionDigits: 0 })}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsSummaryExpanded(!isSummaryExpanded)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 transition"
+                title={isSummaryExpanded ? "Collapse itemized breakdown" : "Expand itemized breakdown"}
+              >
+                {isSummaryExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Expanded Itemized Breakdown & Staff Patient Selector */}
+          {isSummaryExpanded && (
+            <div className="space-y-3 pt-1 text-xs">
+              {/* Selected Test Chips */}
+              <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto pr-1">
+                {selectedTests.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-slate-200"
+                  >
+                    <span className="font-mono text-emerald-400 font-bold text-[11px]">{t.test_code}</span>
+                    <span className="font-medium text-white truncate max-w-[160px] sm:max-w-[240px]">{t.test_name}</span>
+                    <span className="text-[10px] text-slate-400">({t.room_number?.split(" ")[0] || "Room"})</span>
+                    <span className="font-mono text-emerald-300 font-semibold">৳{t.price_bdt}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleTestSelection(t.id)}
+                      className="ml-1 text-slate-400 hover:text-rose-400 transition"
+                      title="Remove test"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Staff-only Patient Selection Input */}
+              {isStaff && (
+                <div className="p-3 bg-white/5 rounded-2xl border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5" />
+                      <span>Assign To Patient:</span>
+                    </span>
+                    <div className="flex items-center gap-2 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setIsWalkIn(false)}
+                        className={`px-2.5 py-0.5 rounded-lg font-semibold transition ${
+                          !isWalkIn ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Registered Patient
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setIsWalkIn(true)}
+                        className={`px-2.5 py-0.5 rounded-lg font-semibold transition ${
+                          isWalkIn ? "bg-emerald-600 text-white" : "text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        Walk-in Patient
+                      </button>
+                    </div>
+                  </div>
+
+                  {!isWalkIn ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Search patient by Name, MRN, or Phone..."
+                        value={patientFilterTerm}
+                        onChange={(e) => setPatientFilterTerm(e.target.value)}
+                        className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                      <select
+                        value={selectedPatientId}
+                        onChange={(e) => setSelectedPatientId(e.target.value)}
+                        className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:border-emerald-500"
+                      >
+                        <option value="">-- Choose Registered Patient ({filteredPatients.length}) --</option>
+                        {filteredPatients.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.first_name} {p.last_name} • MRN: {p.mrn} • 📞 {p.phone}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Walk-in Patient Full Name *"
+                        value={walkInName}
+                        onChange={(e) => setWalkInName(e.target.value)}
+                        className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                      <input
+                        type="tel"
+                        placeholder="Contact Phone Number (e.g. 01700000000)"
+                        value={walkInPhone}
+                        onChange={(e) => setWalkInPhone(e.target.value)}
+                        className="px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-xl text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Error banner */}
+              {errorMsg && (
+                <div className="p-2 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Action Row */}
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button
+              type="button"
+              onClick={() => setSelectedTestIds([])}
+              className="text-xs text-slate-400 hover:text-rose-400 transition flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Selection</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={handleCreateOrder}
+              className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-emerald-950 transition cursor-pointer"
+            >
+              <Receipt className="w-4 h-4" />
+              <span>{isSubmitting ? "Generating Invoice..." : "Submit & Create Due Invoice"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* GENERATED DUE INVOICE SLIP MODAL                                          */}
+      {/* ========================================================================= */}
+      {createdInvoiceSlip && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-xs overflow-y-auto animate-in fade-in">
+          <div className="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-slate-200 overflow-hidden my-auto max-h-[92vh] flex flex-col">
+            {/* Top Slip Bar */}
+            <div className="p-4 sm:p-5 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
+                  <Receipt className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base text-slate-900 tracking-tight">
+                    Official Diagnostic Order & Due Invoice Slip
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Generated by {settings?.hospital_name || "Mir Health"} Central Diagnostic Desk
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCreatedInvoiceSlip(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Slip Printable Body */}
+            <div id="invoice-slip-print-content" className="p-6 overflow-y-auto space-y-5 text-xs text-slate-800">
+              {/* Slip Header Banner */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <div>
+                  <div className="font-mono text-sm font-extrabold text-emerald-950">
+                    {createdInvoiceSlip.invoice_number}
+                  </div>
+                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                    Issue Date: {createdInvoiceSlip.issue_date || new Date().toLocaleDateString()}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="px-3 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-extrabold text-xs uppercase tracking-wider">
+                    ⚠ Payment Status: DUE
+                  </span>
+                </div>
+              </div>
+
+              {/* Patient Details Demographics */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <span className="text-[11px] text-slate-500 block">Patient Full Name</span>
+                  <strong className="text-sm text-slate-900 font-bold block">{createdInvoiceSlip.patient_name}</strong>
+                  {createdInvoiceSlip.patient_phone && (
+                    <span className="text-xs text-slate-600">📞 {createdInvoiceSlip.patient_phone}</span>
+                  )}
+                </div>
+
+                <div>
+                  <span className="text-[11px] text-slate-500 block">Hospital MRN</span>
+                  <span className="font-mono font-bold text-slate-900 text-xs block">
+                    {createdInvoiceSlip.patient_mrn || "Walk-in Patient"}
+                  </span>
+                  <span className="text-[11px] text-slate-500">Service: {createdInvoiceSlip.bill_type}</span>
+                </div>
+              </div>
+
+              {/* Itemized Tests & Exact Diagnostic Room Numbers */}
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-900">
+                    Scheduled Diagnostic Tests & Room Routing
+                  </h4>
+                  <span className="text-[11px] text-slate-500">All prices in BDT (৳)</span>
+                </div>
+
+                <div className="border border-slate-200 rounded-xl overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 border-b border-slate-200 font-bold text-slate-700">
+                        <th className="py-2.5 px-3">Test Code</th>
+                        <th className="py-2.5 px-3">Investigation Name</th>
+                        <th className="py-2.5 px-3">Designated Diagnostic Room</th>
+                        <th className="py-2.5 px-3 text-right">Fee (৳)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {createdInvoiceSlip.itemized_tests?.map((it: any, idx: number) => (
+                        <tr key={idx} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">{it.test_code}</td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-900">{it.test_name}</td>
+                          <td className="py-2.5 px-3">
+                            <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <Building className="w-3 h-3 text-emerald-600" />
+                              {it.room_number || "Room 102 (Pathology)"}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+                            ৳{Number(it.price_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Total Row */}
+              <div className="p-4 rounded-2xl bg-slate-900 text-white flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] text-slate-400 block uppercase tracking-wider">Total Amount Due</span>
+                  <span className="text-xs text-emerald-300">Awaiting cashier payment receipt</span>
+                </div>
+                <div className="text-right">
+                  <span className="font-mono font-black text-2xl text-emerald-400 tabular-nums">
+                    ৳{Number(createdInvoiceSlip.due_amount_bdt || createdInvoiceSlip.amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+              </div>
+
+              {/* Cashier & Patient Instructions */}
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-2.5 text-xs">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <strong className="font-bold">Next Steps for Payment & Sample Collection:</strong>
+                  <p className="leading-relaxed">
+                    Please present this <strong>Invoice Number ({createdInvoiceSlip.invoice_number})</strong> at the <strong>Accounts & Cash Counter</strong> (or Reception Desk) to collect payment. Once verified and stamped <strong>PAID</strong>, you will receive an Official Money Receipt to show at the designated Diagnostic Rooms.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Footer Controls */}
+            <div className="p-4 sm:p-5 border-t border-slate-100 bg-slate-50/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+              >
+                <Printer className="w-4 h-4 text-slate-600" />
+                <span>Print Invoice Slip</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                {isStaff ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatedInvoiceSlip(null);
+                      router.push("/dashboard/accounts");
+                    }}
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                  >
+                    <Receipt className="w-4 h-4 text-emerald-400" />
+                    <span>Go to Accounts Counter</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatedInvoiceSlip(null);
+                      router.push("/patient/bills");
+                    }}
+                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                  >
+                    <FileText className="w-4 h-4 text-emerald-400" />
+                    <span>View in My Bills</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setCreatedInvoiceSlip(null)}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="mt-auto bg-slate-950 text-white py-10 border-t border-slate-800 text-center text-xs text-slate-400">

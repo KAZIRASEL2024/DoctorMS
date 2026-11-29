@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
+import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   Printer,
   X,
@@ -19,6 +21,8 @@ import {
   CreditCard,
   Eye,
   HeartPulse,
+  FlaskConical,
+  Check,
 } from "lucide-react";
 
 export interface LineItem {
@@ -70,13 +74,19 @@ export function InvoiceReceiptModal({
   invoice,
   initialMode = "DETAILS",
   onClose,
-  clinicName = "Mir Health",
-  clinicAddress = "Hospital Central Road, Dhaka, Bangladesh",
-  clinicPhone = "+880 1800 000000",
+  clinicName,
+  clinicAddress,
+  clinicPhone,
 }: InvoiceReceiptModalProps) {
+  const { settings } = useBranding();
+  const [logoError, setLogoError] = useState(false);
   const [viewMode, setViewMode] = useState<"DETAILS" | "PRINT">(initialMode);
 
   if (!invoice) return null;
+
+  const activeClinicName = clinicName || settings?.hospital_name || "Mir Health Specialist Hospital";
+  const activeAddress = clinicAddress || settings?.address || "Hospital Central Road, Dhaka, Bangladesh";
+  const activeHotline = clinicPhone || settings?.emergency_hotline || "+880 1800 000000";
 
   const isPaid = Number(invoice.due_amount_bdt) <= 0 || invoice.payment_status?.toUpperCase() === "PAID";
   const lineItems: LineItem[] = invoice.line_items && invoice.line_items.length > 0
@@ -365,13 +375,22 @@ export function InvoiceReceiptModal({
               {/* Receipt Header */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b-2 border-emerald-600">
                 <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-2xl shadow-xs shrink-0">
-                    ✚
-                  </div>
+                  {settings?.logo_url && !logoError ? (
+                    <img
+                      src={resolveImageUrl(settings.logo_url)}
+                      alt={activeClinicName}
+                      onError={() => setLogoError(true)}
+                      className="w-12 h-12 rounded-xl object-contain border border-slate-200 p-1 shrink-0 bg-white"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-2xl shadow-xs shrink-0">
+                      ✚
+                    </div>
+                  )}
                   <div>
-                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">{clinicName}</h1>
-                    <p className="text-xs text-slate-500">{clinicAddress}</p>
-                    <p className="text-xs text-slate-500">Hotline: {clinicPhone} • Official Medical Receipt</p>
+                    <h1 className="text-xl font-black text-slate-900 tracking-tight leading-tight">{activeClinicName}</h1>
+                    <p className="text-xs text-slate-500">{activeAddress}</p>
+                    <p className="text-xs text-slate-500">Hotline: {activeHotline} • Official Accounts Proof Receipt</p>
                     <span className="inline-block mt-1 text-[11px] font-extrabold text-emerald-700 uppercase tracking-wider">
                       Official Invoice & Money Receipt
                     </span>
@@ -388,13 +407,21 @@ export function InvoiceReceiptModal({
                   </div>
                   <div className="mt-2.5">
                     {isPaid ? (
-                      <span className="inline-block border-2 border-emerald-600 text-emerald-700 font-extrabold text-xs tracking-wider px-3 py-1 rounded uppercase">
-                        ✓ PAID IN FULL
-                      </span>
+                      <div className="inline-flex flex-col items-start sm:items-end">
+                        <span className="border-2 border-emerald-600 bg-emerald-50 text-emerald-800 font-black text-xs tracking-wider px-3.5 py-1 rounded-lg uppercase shadow-2xs">
+                          ✓ PAID — OFFICIAL PAYMENT PROOF
+                        </span>
+                        <span className="text-[10px] text-slate-600 mt-0.5">
+                          Method: {invoice.payment_method || "Cash Counter"}
+                        </span>
+                      </div>
                     ) : (
-                      <span className="inline-block border-2 border-rose-600 text-rose-600 font-extrabold text-xs tracking-wider px-3 py-1 rounded uppercase">
-                        ⚠ PAYMENT DUE
-                      </span>
+                      <div className="inline-flex flex-col items-start sm:items-end">
+                        <span className="border-2 border-rose-600 bg-rose-50 text-rose-700 font-black text-xs tracking-wider px-3.5 py-1 rounded-lg uppercase">
+                          ⚠ PAYMENT DUE
+                        </span>
+                        <span className="text-[10px] text-slate-500 mt-0.5">Pay at Accounts Counter</span>
+                      </div>
                     )}
                   </div>
                 </div>
@@ -526,24 +553,27 @@ export function InvoiceReceiptModal({
               <div className="grid grid-cols-3 gap-4 pt-6 border-t border-dashed border-slate-300 text-center text-xs">
                 <div>
                   <div className="w-32 border-b border-slate-400 mx-auto mb-1"></div>
-                  <div className="font-bold text-slate-900">Received By</div>
-                  <div className="text-[10px] text-slate-500">{invoice.confirmed_by_name || "Reception Desk Officer"}</div>
+                  <div className="font-bold text-slate-900">Collected By</div>
+                  <div className="text-[10px] text-slate-600">{invoice.confirmed_by_name || "Accounts & Cashier Desk"}</div>
+                  {invoice.paid_at && (
+                    <div className="text-[9px] text-slate-400 mt-0.5">
+                      {new Date(invoice.paid_at).toLocaleDateString()} {new Date(invoice.paid_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    </div>
+                  )}
                 </div>
 
                 <div>
-                  <div className="w-16 h-16 rounded-full border-2 border-dashed border-emerald-600 mx-auto flex items-center justify-center text-[9px] font-extrabold text-emerald-700 uppercase -rotate-12 mb-1">
-                    HOSPITAL<br />SEAL
+                  <div className="w-16 h-16 rounded-full border-2 border-dashed border-emerald-600 mx-auto flex items-center justify-center text-[9px] font-black text-emerald-700 uppercase -rotate-12 mb-1">
+                    ACCOUNTS<br />PAID PROOF
                   </div>
-                  <div className="font-bold text-slate-900 text-[11px]">Authorized Hospital Seal</div>
+                  <div className="font-bold text-slate-900 text-[11px]">Official Accounts Stamp</div>
                 </div>
 
                 <div>
-                  <div className="font-mono text-[10px] border border-slate-200 bg-slate-50 rounded px-2 py-1 inline-block mb-1">
-                    ||| |||| ||||| |||<br />
-                    {invoice.invoice_number}
-                  </div>
-                  <div className="font-bold text-slate-900 text-[11px]">Verification Code</div>
-                  <div className="text-[10px] text-slate-400">Computer Generated</div>
+                  <div className="w-32 border-b border-slate-400 mx-auto mb-1"></div>
+                  <div className="font-bold text-slate-900">Authorized Accounts Signature</div>
+                  <div className="text-[10px] text-slate-500">Finance & Billing Department</div>
+                  <div className="font-mono text-[9px] text-slate-400 mt-0.5">{invoice.invoice_number}</div>
                 </div>
               </div>
             </div>

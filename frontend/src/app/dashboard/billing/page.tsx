@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import {
@@ -23,6 +24,8 @@ import {
   Sparkles,
   Eye,
   HeartPulse,
+  Receipt,
+  FlaskConical,
 } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import {
@@ -260,6 +263,22 @@ export default function BillingPage() {
         </div>
 
         <div className="flex items-center gap-3">
+          <Link
+            href="/dashboard/accounts"
+            className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition"
+          >
+            <Receipt className="w-4 h-4 text-emerald-600" />
+            <span>Accounts & Cash Counter</span>
+          </Link>
+
+          <Link
+            href="/lab-facilities"
+            className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
+          >
+            <FlaskConical className="w-4 h-4 text-emerald-600" />
+            <span>Book Lab Tests</span>
+          </Link>
+
           <button
             onClick={() => {
               refetchPending();
