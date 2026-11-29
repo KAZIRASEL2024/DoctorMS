@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
 import { DoctorProfile } from "@/types";
-import { formatDoctorName } from "@/lib/utils";
+import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
 import {
   Stethoscope,
   MapPin,
@@ -209,15 +209,21 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
                     {/* Doctor Avatar */}
                     {doc.avatar_url ? (
                       <img
-                        src={doc.avatar_url}
+                        src={resolveImageUrl(doc.avatar_url)}
                         alt={displayName}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLElement).style.display = "none";
+                          const fallback = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".avatar-fallback");
+                          if (fallback) (fallback as HTMLElement).style.display = "flex";
+                        }}
                         className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm flex-shrink-0"
                       />
-                    ) : (
-                      <div className="w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-emerald-600/20 flex-shrink-0">
-                        {doc.first_name ? doc.first_name.charAt(0) : "D"}
-                      </div>
-                    )}
+                    ) : null}
+                    <div
+                      className={`w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-emerald-600/20 flex-shrink-0 avatar-fallback ${doc.avatar_url ? "hidden" : "flex"}`}
+                    >
+                      {doc.first_name ? doc.first_name.charAt(0) : "D"}
+                    </div>
 
                     {/* Name & Badge */}
                     <div className="flex-1 min-w-0">

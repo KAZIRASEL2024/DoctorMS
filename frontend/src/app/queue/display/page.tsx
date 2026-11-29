@@ -7,10 +7,12 @@ import { LiveQueueItem } from "@/types";
 import { Stethoscope, Volume2, Clock, CheckCircle } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 
 export default function TVDisplayPage() {
   const [currentTime, setCurrentTime] = useState<string>("");
   const { settings, isLoading } = useBranding();
+  const [logoError, setLogoError] = useState(false);
 
   useEffect(() => {
     const updateTime = () => {
@@ -43,10 +45,11 @@ export default function TVDisplayPage() {
             className="bg-slate-800 text-slate-200 border-slate-700 hover:bg-slate-700 hover:text-white"
           />
           <div className="flex items-center gap-4">
-            {settings?.logo_url ? (
+            {settings?.logo_url && !logoError ? (
               <img
-                src={settings.logo_url}
+                src={resolveImageUrl(settings.logo_url)}
                 alt={settings.hospital_name || "Logo"}
+                onError={() => setLogoError(true)}
                 className="w-14 h-14 rounded-2xl object-contain bg-white/10 p-1 border border-slate-700 shadow-lg shrink-0"
               />
             ) : (

@@ -44,13 +44,59 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { token: storedToken, user: parsedUser, clinicId: storedClinicId };
   };
 
+  const logout = () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("token");
+      localStorage.removeItem("refresh_token");
+      localStorage.removeItem("user_info");
+      localStorage.removeItem("user");
+      localStorage.removeItem("active_clinic_id");
+    }
+
+    setToken(null);
+    setUser(null);
+    setActiveClinicId(null);
+    if (typeof window !== "undefined") {
+      window.location.href = "/login";
+    }
+  };
+
   useEffect(() => {
     const { token: storedToken, user: storedUser, clinicId: storedClinicId } = readLocalStorageAuth();
 
-    if (storedToken && storedUser) {
+    if (storedToken) {
       setToken(storedToken);
-      setUser(storedUser);
-      setActiveClinicId(storedClinicId || storedUser.clinic_memberships?.[0]?.clinic_id || null);
+      if (storedUser) {
+        setUser(storedUser);
+        setActiveClinicId(storedClinicId || storedUser.clinic_memberships?.[0]?.clinic_id || null);
+      }
+
+      // Background silent verification to refresh user details, only invalidating if explicit 401 on /auth/me
+      fetch("/api/v1/auth/me", {
+        headers: {
+          Authorization: `Bearer ${storedToken}`,
+          ...(storedClinicId ? { "X-Clinic-ID": storedClinicId } : {}),
+        },
+      })
+        .then(async (res) => {
+          if (res.status === 401) {
+            // Explicit 401 from server: invalid or revoked token
+            logout();
+          } else if (res.ok) {
+            const freshUser = await res.json();
+            setUser(freshUser);
+            if (typeof window !== "undefined") {
+              try {
+                localStorage.setItem("user_info", JSON.stringify(freshUser));
+                localStorage.setItem("user", JSON.stringify(freshUser));
+              } catch (e) {}
+            }
+          }
+        })
+        .catch(() => {
+          // Network offline / unreachable: preserve cached session safely, NEVER logout
+        });
     }
     setIsLoading(false);
     setIsHydrated(true);
@@ -108,20 +154,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsHydrated(true);
   };
 
-  const logout = () => {
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("token");
-    localStorage.removeItem("refresh_token");
-    localStorage.removeItem("user_info");
-    localStorage.removeItem("user");
-    localStorage.removeItem("active_clinic_id");
-
-    setToken(null);
-    setUser(null);
-    setActiveClinicId(null);
-    window.location.href = "/login";
-  };
-
   const switchClinic = (clinicId: string) => {
     localStorage.setItem("active_clinic_id", clinicId);
     setActiveClinicId(clinicId);
@@ -149,12 +181,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     user?.system_role === "SUPER_ADMIN"
       ? "SUPER_ADMIN"
       : user?.system_role === "PATIENT"
-      ? "PATIENT"
-      : user?.system_role === "NURSE" || activeMembership?.role === "NURSE"
-      ? "NURSE"
-      : user?.system_role === "LAB_ASSISTANT" || activeMembership?.role === "LAB_ASSISTANT"
-      ? "LAB_ASSISTANT"
-      : activeMembership?.role || (user?.role as ClinicRole | SystemRole) || user?.system_role || null;
+        ? "PATIENT"
+        : user?.system_role === "NURSE" || activeMembership?.role === "NURSE"
+          ? "NURSE"
+          : user?.system_role === "LAB_ASSISTANT" || activeMembership?.role === "LAB_ASSISTANT"
+            ? "LAB_ASSISTANT"
+            : activeMembership?.role || (user?.role as ClinicRole | SystemRole) || user?.system_role || null;
 
   return (
     <AuthContext.Provider

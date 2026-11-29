@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect } from "react";
 
 interface SidebarContextType {
   isOpen: boolean; // Mobile slide-out drawer open state
+  isMobileOpen: boolean; // Unified alias for mobile drawer open state
   open: () => void;
   close: () => void;
   toggle: () => void;
@@ -14,6 +15,7 @@ interface SidebarContextType {
 
 const SidebarContext = createContext<SidebarContextType>({
   isOpen: false,
+  isMobileOpen: false,
   open: () => {},
   close: () => {},
   toggle: () => {},
@@ -56,6 +58,7 @@ export const SidebarProvider: React.FC<{ children: React.ReactNode }> = ({ child
     <SidebarContext.Provider
       value={{
         isOpen,
+        isMobileOpen: isOpen,
         open: () => setIsOpen(true),
         close: () => setIsOpen(false),
         toggle: () => setIsOpen((prev) => !prev),

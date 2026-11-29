@@ -19,9 +19,11 @@ import {
   ShieldAlert,
   ArrowRight,
   Palette,
+  AlertTriangle,
 } from "lucide-react";
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
+import { resolveImageUrl, isWebpageOrSearchUrl } from "@/lib/utils";
 
 interface SettingsData {
   id: string;
@@ -56,6 +58,7 @@ export default function WebsiteSettingsPage() {
   const [heroSubtitle, setHeroSubtitle] = useState(cachedSettings?.hero_subtitle || "");
   const [logoUrl, setLogoUrl] = useState<string>(cachedSettings?.logo_url || "");
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoLoadError, setLogoLoadError] = useState(false);
 
   const [isLoading, setIsLoading] = useState(!cachedSettings);
   const [isSaving, setIsSaving] = useState(false);
@@ -91,6 +94,7 @@ export default function WebsiteSettingsPage() {
     const file = e.target.files?.[0];
     if (file) {
       setLogoFile(file);
+      setLogoLoadError(false);
       const reader = new FileReader();
       reader.onloadend = () => {
         setLogoUrl(reader.result as string);
@@ -248,10 +252,11 @@ export default function WebsiteSettingsPage() {
 
         <div className="flex items-center justify-between bg-white/5 backdrop-blur-md rounded-xl p-4 border border-white/10">
           <div className="flex items-center gap-3">
-            {logoUrl ? (
+            {logoUrl && !logoLoadError ? (
               <img
-                src={logoUrl}
+                src={resolveImageUrl(logoUrl)}
                 alt="Logo Preview"
+                onError={() => setLogoLoadError(true)}
                 className="w-10 h-10 rounded-xl object-contain bg-white/10 p-1 border border-white/20"
               />
             ) : (
@@ -289,12 +294,17 @@ export default function WebsiteSettingsPage() {
 
           <div className="flex flex-col sm:flex-row items-center gap-6 pt-2">
             <div className="w-32 h-32 rounded-2xl bg-slate-50 border-2 border-dashed border-slate-300 flex items-center justify-center p-3 relative group overflow-hidden">
-              {logoUrl ? (
-                <img src={logoUrl} alt="Hospital Logo" className="max-w-full max-h-full object-contain" />
+              {logoUrl && !logoLoadError ? (
+                <img
+                  src={resolveImageUrl(logoUrl)}
+                  alt="Hospital Logo"
+                  onError={() => setLogoLoadError(true)}
+                  className="max-w-full max-h-full object-contain"
+                />
               ) : (
                 <div className="text-center text-slate-400">
                   <Building className="w-8 h-8 mx-auto mb-1 opacity-50" />
-                  <span className="text-[11px]">No Logo</span>
+                  <span className="text-[11px]">{logoLoadError ? "Emblem Fallback" : "No Logo"}</span>
                 </div>
               )}
             </div>
@@ -312,6 +322,7 @@ export default function WebsiteSettingsPage() {
                     onClick={() => {
                       setLogoUrl("");
                       setLogoFile(null);
+                      setLogoLoadError(false);
                     }}
                     className="ml-3 inline-flex items-center gap-1 text-xs text-rose-600 hover:underline"
                   >
@@ -320,6 +331,42 @@ export default function WebsiteSettingsPage() {
                   </button>
                 )}
               </div>
+
+              {/* Direct URL input */}
+              <div className="pt-1">
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Or Direct Image URL
+                </label>
+                <input
+                  type="url"
+                  placeholder="https://example.com/logo.png"
+                  value={logoUrl.startsWith("data:") ? "" : logoUrl}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLogoUrl(val);
+                    setLogoFile(null);
+                    setLogoLoadError(false);
+                  }}
+                  className="w-full p-2 border border-slate-200 rounded-xl text-xs font-mono bg-white"
+                />
+                {isWebpageOrSearchUrl(logoUrl) && (
+                  <div className="flex items-start gap-1.5 p-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs mt-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Warning:</strong> This looks like a search engine or webpage URL rather than a direct image file. Please right-click the image on the web and select <em>&quot;Copy Image Address&quot;</em>.
+                    </span>
+                  </div>
+                )}
+                {logoLoadError && (
+                  <div className="flex items-start gap-1.5 p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs mt-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Image failed to load:</strong> The image URL could not be retrieved. Falling back to default emblem.
+                    </span>
+                  </div>
+                )}
+              </div>
+
               <p className="text-xs text-slate-500">
                 Recommended size: 512x512px or 400x120px with transparent background.
               </p>

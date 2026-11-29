@@ -1,11 +1,12 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { DoctorDirectory } from "@/components/doctors/doctor-directory";
 import { BackButton } from "@/components/ui/back-button";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   Stethoscope,
   PhoneCall,
@@ -19,6 +20,7 @@ import {
 
 export default function SpecialtiesPage() {
   const { settings, isLoading } = useBranding();
+  const [logoError, setLogoError] = useState(false);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col selection:bg-emerald-500 selection:text-white">
@@ -67,10 +69,11 @@ export default function SpecialtiesPage() {
         <div className="max-w-7xl mx-auto px-6">
           <div className="flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400 gap-4 border-b border-slate-800 pb-8">
             <div className="flex items-center gap-3">
-              {settings?.logo_url ? (
+              {settings?.logo_url && !logoError ? (
                 <img
-                  src={settings.logo_url}
+                  src={resolveImageUrl(settings.logo_url)}
                   alt={settings?.hospital_name || "Hospital Logo"}
+                  onError={() => setLogoError(true)}
                   className="w-8 h-8 rounded-lg object-contain bg-white/10 p-0.5"
                 />
               ) : (

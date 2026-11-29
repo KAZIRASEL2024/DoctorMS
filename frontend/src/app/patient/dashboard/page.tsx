@@ -28,6 +28,7 @@ import {
   Star,
 } from "lucide-react";
 import { NurseRatingModal } from "@/components/nurse/nurse-rating-modal";
+import { resolveImageUrl } from "@/lib/utils";
 
 interface PatientProfileData {
   user: any;
@@ -379,15 +380,21 @@ export default function PatientDashboardPage() {
                         <div className="relative shrink-0">
                           {appt.doctor_avatar ? (
                             <img
-                              src={appt.doctor_avatar}
+                              src={resolveImageUrl(appt.doctor_avatar)}
                               alt={docName}
+                              onError={(e) => {
+                                (e.currentTarget as HTMLElement).style.display = "none";
+                                const fb = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".doc-fallback");
+                                if (fb) (fb as HTMLElement).style.display = "flex";
+                              }}
                               className="w-12 h-12 rounded-full object-cover border-2 border-emerald-100 shadow-xs"
                             />
-                          ) : (
-                            <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-emerald-600 to-emerald-500 text-white font-bold text-sm flex items-center justify-center border-2 border-emerald-100 shadow-xs">
-                              {initials}
-                            </div>
-                          )}
+                          ) : null}
+                          <div
+                            className={`w-12 h-12 rounded-full bg-gradient-to-tr from-emerald-600 to-emerald-500 text-white font-bold text-sm items-center justify-center border-2 border-emerald-100 shadow-xs doc-fallback ${appt.doctor_avatar ? "hidden" : "flex"}`}
+                          >
+                            {initials}
+                          </div>
                           <span
                             className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-white ${isCompleted
                               ? "bg-emerald-500"
@@ -542,15 +549,21 @@ export default function PatientDashboardPage() {
                       <div className="flex items-start gap-3.5">
                         {nb.nurse_avatar ? (
                           <img
-                            src={nb.nurse_avatar}
+                            src={resolveImageUrl(nb.nurse_avatar)}
                             alt={nb.nurse_name || "Nurse"}
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = "none";
+                              const fb = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".nurse-fallback");
+                              if (fb) (fb as HTMLElement).style.display = "flex";
+                            }}
                             className="w-12 h-12 rounded-full object-cover border-2 border-emerald-100 shadow-xs shrink-0"
                           />
-                        ) : (
-                          <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 font-bold text-sm flex items-center justify-center border-2 border-emerald-200 shadow-xs shrink-0">
-                            {nb.nurse_name ? nb.nurse_name.charAt(0) : "N"}
-                          </div>
-                        )}
+                        ) : null}
+                        <div
+                          className={`w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 font-bold text-sm items-center justify-center border-2 border-emerald-200 shadow-xs shrink-0 nurse-fallback ${nb.nurse_avatar ? "hidden" : "flex"}`}
+                        >
+                          {nb.nurse_name ? nb.nurse_name.charAt(0) : "N"}
+                        </div>
 
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -827,11 +840,11 @@ export default function PatientDashboardPage() {
               prev.map((item) =>
                 item.id === ratingTargetBooking.id
                   ? {
-                      ...item,
-                      has_reviewed: true,
-                      submitted_rating: rating,
-                      submitted_comment: comment,
-                    }
+                    ...item,
+                    has_reviewed: true,
+                    submitted_rating: rating,
+                    submitted_comment: comment,
+                  }
                   : item
               )
             );

@@ -24,7 +24,11 @@ const isPublicRoute = (rawUrl: string) => {
     lower.includes("/auth/register") ||
     lower.includes("/auth/patient-register") ||
     lower.includes("/cms") ||
-    lower.includes("/specialties")
+    lower.includes("/specialties") ||
+    lower.includes("/doctors") ||
+    lower.includes("/nurses") ||
+    lower.includes("/lab-tests") ||
+    lower.includes("/queue/live")
   );
 };
 
@@ -70,8 +74,19 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
 
   if (response.status === 401 && typeof window !== "undefined") {
     const isPublic = isPublicRoute(url);
-    // Only clean session if an actual token was transmitted on a protected route
-    if (token && !isPublic) {
+    const isAuthMe = url.includes("/auth/me");
+    const isPublicPage =
+      window.location.pathname === "/" ||
+      window.location.pathname.startsWith("/login") ||
+      window.location.pathname.startsWith("/register") ||
+      window.location.pathname.startsWith("/specialties") ||
+      window.location.pathname.startsWith("/nurses") ||
+      window.location.pathname.startsWith("/lab-facilities") ||
+      window.location.pathname.startsWith("/queue/display");
+
+    // Only clean session if explicitly on /api/v1/auth/me or if the user is strictly inside a protected route
+    // Never wipe tokens when visiting "/" or navigating between public pages
+    if (token && !isPublic && (isAuthMe || !isPublicPage)) {
       if (!isRedirectingToLogin && !window.location.pathname.startsWith("/login")) {
         isRedirectingToLogin = true;
         localStorage.removeItem("access_token");
@@ -99,7 +114,7 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
       } else if (errorData.message) {
         permissionMsg = errorData.message;
       }
-    } catch {}
+    } catch { }
     throw new Error(permissionMsg);
   }
 
@@ -122,7 +137,7 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
       try {
         const text = await response.text();
         if (text) errorMessage = text.slice(0, 200);
-      } catch {}
+      } catch { }
     }
     throw new Error(errorMessage);
   }

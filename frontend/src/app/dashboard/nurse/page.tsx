@@ -29,6 +29,7 @@ import {
   Upload,
   Star,
 } from "lucide-react";
+import { resolveImageUrl } from "@/lib/utils";
 import { BackButton } from "@/components/ui/back-button";
 import { LiveDutyTimer } from "@/components/nurse/live-duty-timer";
 import { NurseProfile, NurseBooking } from "@/types";
@@ -252,15 +253,21 @@ export default function NurseDashboardPage() {
             <Link href="/dashboard/nurse/profile" className="relative group shrink-0" title="Click to change profile picture">
               {profile?.avatar_url ? (
                 <img
-                  src={profile.avatar_url}
+                  src={resolveImageUrl(profile.avatar_url)}
                   alt={profile.full_name}
+                  onError={(e) => {
+                    (e.currentTarget as HTMLElement).style.display = "none";
+                    const fb = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".nurse-fallback");
+                    if (fb) (fb as HTMLElement).style.display = "flex";
+                  }}
                   className="w-16 h-16 rounded-2xl object-cover border-2 border-emerald-100 shadow-xs group-hover:border-emerald-500 transition"
                 />
-              ) : (
-                <div className="w-16 h-16 rounded-2xl bg-emerald-600 text-white font-bold text-xl flex items-center justify-center shadow-xs">
-                  {profile?.full_name ? profile.full_name.charAt(0) : "N"}
-                </div>
-              )}
+              ) : null}
+              <div
+                className={`w-16 h-16 rounded-2xl bg-emerald-600 text-white font-bold text-xl items-center justify-center shadow-xs nurse-fallback ${profile?.avatar_url ? "hidden" : "flex"}`}
+              >
+                {profile?.full_name ? profile.full_name.charAt(0) : "N"}
+              </div>
               <span className="absolute bottom-0 right-0 bg-emerald-600 text-white p-1 rounded-full shadow-xs border border-white group-hover:scale-110 transition">
                 <Upload className="w-2.5 h-2.5" />
               </span>

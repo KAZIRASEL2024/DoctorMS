@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   ArrowLeft,
   Mail,
@@ -43,6 +44,7 @@ function LoginFormContent() {
   const searchParams = useSearchParams();
   const { login } = useAuth();
   const { settings } = useBranding();
+  const [logoError, setLogoError] = useState(false);
 
   const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
   const redirectUrl = searchParams.get("redirect");
@@ -364,10 +366,11 @@ function LoginFormContent() {
 
           {/* Dynamic Hospital Branding */}
           <div className="flex items-center gap-3 mb-5">
-            {settings?.logo_url ? (
+            {settings?.logo_url && !logoError ? (
               <img
-                src={settings.logo_url}
+                src={resolveImageUrl(settings.logo_url)}
                 alt={settings?.hospital_name || "Logo"}
+                onError={() => setLogoError(true)}
                 className="w-10 h-10 rounded-xl object-contain border border-slate-200 shadow-sm shrink-0"
               />
             ) : (

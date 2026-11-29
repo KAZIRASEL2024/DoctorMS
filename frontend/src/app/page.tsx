@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { DoctorDirectory } from "@/components/doctors/doctor-directory";
 import { DoctorProfile } from "@/types";
-import { formatDoctorName } from "@/lib/utils";
+import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { useBranding } from "@/lib/branding-context";
 import {
@@ -30,6 +30,7 @@ import {
 
 export default function HomePage() {
   const { settings, isLoading } = useBranding();
+  const [logoError, setLogoError] = useState(false);
   const [firstDoctor, setFirstDoctor] = useState<DoctorProfile | null>(null);
 
   useEffect(() => {
@@ -313,10 +314,11 @@ export default function HomePage() {
           <div className="grid grid-cols-1 md:grid-cols-4 gap-8 pb-12 border-b border-slate-800">
             <div className="space-y-4 md:col-span-2">
               <div className="flex items-center gap-3">
-                {settings?.logo_url ? (
+                {settings?.logo_url && !logoError ? (
                   <img
-                    src={settings.logo_url}
+                    src={resolveImageUrl(settings.logo_url)}
                     alt={settings?.hospital_name || "Hospital Logo"}
+                    onError={() => setLogoError(true)}
                     className="w-10 h-10 rounded-xl object-contain bg-white/10 p-1"
                   />
                 ) : (

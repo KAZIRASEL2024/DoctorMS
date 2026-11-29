@@ -1,16 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { useBranding } from "@/lib/branding-context";
-import { LogOut, Building, ShieldCheck, User as UserIcon, PhoneCall, Menu, Pin } from "lucide-react";
+import { resolveImageUrl } from "@/lib/utils";
+import { LogOut, Building, ShieldCheck, User as UserIcon, PhoneCall, Menu, X, Pin } from "lucide-react";
 
 export const Navbar: React.FC = () => {
   const { user, activeMembership, currentRole, switchClinic, logout } = useAuth();
-  const { toggle, isPinned, togglePin } = useSidebar();
+  const { isOpen, isMobileOpen, toggle, isPinned, togglePin } = useSidebar();
   const { settings, isLoading } = useBranding();
+  const [logoError, setLogoError] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
+  const mobileOpen = isMobileOpen ?? isOpen;
 
   const profileHref =
     currentRole === "PATIENT"
@@ -21,6 +25,21 @@ export const Navbar: React.FC = () => {
       ? "/dashboard/admin/profile"
       : "/dashboard/settings";
 
+  const dashboardHomeHref =
+    currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
+      ? "/dashboard/admin"
+      : currentRole === "DOCTOR"
+      ? "/dashboard/doctor"
+      : currentRole === "NURSE"
+      ? "/dashboard/nurse"
+      : currentRole === "RECEPTIONIST"
+      ? "/dashboard/receptionist"
+      : currentRole === "LAB_ASSISTANT"
+      ? "/dashboard/lab-reports"
+      : currentRole === "PATIENT"
+      ? "/patient/dashboard"
+      : "/dashboard";
+
   return (
     <header className="h-14 sm:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 shrink-0">
       <div className="flex items-center gap-2 sm:gap-4 min-w-0">
@@ -28,10 +47,10 @@ export const Navbar: React.FC = () => {
         <button
           type="button"
           onClick={toggle}
-          className="lg:hidden p-2 text-slate-700 hover:text-slate-900 rounded-lg hover:bg-slate-100 active:bg-slate-200 transition shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center border border-slate-200"
-          aria-label="Toggle navigation menu"
+          className="lg:hidden p-2 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-slate-100 active:bg-slate-200 transition shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center border border-slate-200 shadow-xs"
+          aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
         >
-          <Menu className="w-5 h-5" />
+          {mobileOpen ? <X className="w-5 h-5 text-slate-800" /> : <Menu className="w-5 h-5 text-slate-800" />}
         </button>
 
         {/* Desktop Sidebar Pin / Rail Toggle (lg+) */}
@@ -50,11 +69,12 @@ export const Navbar: React.FC = () => {
         </button>
 
         {/* Dynamic Hospital / Clinic Branding */}
-        <Link href="/" className="flex items-center gap-2 min-w-0 hover:opacity-90 transition">
-          {settings?.logo_url ? (
+        <Link href={dashboardHomeHref} className="flex items-center gap-2 min-w-0 hover:opacity-90 transition" title={settings?.hospital_name || "Dashboard"}>
+          {settings?.logo_url && !logoError ? (
             <img
-              src={settings.logo_url}
+              src={resolveImageUrl(settings.logo_url)}
               alt={settings?.hospital_name || "Hospital Logo"}
+              onError={() => setLogoError(true)}
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-contain border border-slate-100 shadow-xs shrink-0"
             />
           ) : (
@@ -111,8 +131,13 @@ export const Navbar: React.FC = () => {
           title="View & Edit Profile"
         >
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs overflow-hidden shrink-0">
-            {user?.avatar_url ? (
-              <img src={user.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
+            {user?.avatar_url && !avatarError ? (
+              <img
+                src={resolveImageUrl(user.avatar_url)}
+                alt="Avatar"
+                onError={() => setAvatarError(true)}
+                className="w-full h-full object-cover"
+              />
             ) : user?.first_name ? (
               user.first_name[0]
             ) : (

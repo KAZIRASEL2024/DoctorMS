@@ -16,9 +16,12 @@ import {
   Upload,
   Image as ImageIcon,
   Trash2,
+  AlertTriangle,
+  AlertCircle,
 } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import { useBranding, applyBrandStyles } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 
 interface ThemePreset {
   id: string;
@@ -94,6 +97,40 @@ export default function ClinicSettingsPage() {
   // Clinic Logo & Emblem
   const [logoUrl, setLogoUrl] = useState<string>(settings?.logo_url || "");
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [logoLoadError, setLogoLoadError] = useState(false);
+
+  const isWebpageOrSearchUrl = (url: string): boolean => {
+    if (!url) return false;
+    const lower = url.toLowerCase().trim();
+    if (lower.startsWith("data:") || lower.startsWith("/uploads/") || lower.startsWith("/api/v1/uploads/")) {
+      return false;
+    }
+    if (
+      lower.includes("google.com/search") ||
+      lower.includes("google.com/imgres") ||
+      lower.includes("bing.com/search") ||
+      lower.includes("bing.com/images") ||
+      lower.includes("yahoo.com/search") ||
+      lower.includes("duckduckgo.com") ||
+      lower.includes("facebook.com") ||
+      lower.includes("instagram.com") ||
+      lower.includes("pinterest.com")
+    ) {
+      return true;
+    }
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname.toLowerCase();
+      if (path.endsWith(".html") || path.endsWith(".htm") || path.endsWith(".php") || path.includes("/search")) {
+        return true;
+      }
+    } catch {
+      if (!lower.startsWith("/") && !lower.startsWith("data:")) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   // 5 Dynamic Theme Color Tokens & Preset Identifier
   const [themePreset, setThemePreset] = useState<string>(settings?.theme_preset || "signature-green");
@@ -328,16 +365,17 @@ export default function ClinicSettingsPage() {
             {/* Live Emblem Preview Box */}
             <div className="md:col-span-4 flex flex-col items-center justify-center p-6 bg-slate-50/80 rounded-2xl border border-dashed border-slate-200 text-center">
               <div className="w-24 h-24 rounded-2xl bg-white border border-slate-200 shadow-sm p-2 flex items-center justify-center overflow-hidden mb-3 relative group">
-                {logoUrl ? (
+                {logoUrl && !logoLoadError ? (
                   <img
-                    src={logoUrl}
+                    src={resolveImageUrl(logoUrl)}
                     alt="Clinic Logo Preview"
+                    onError={() => setLogoLoadError(true)}
                     className="w-full h-full object-contain"
                   />
                 ) : (
                   <div className="flex flex-col items-center justify-center text-slate-400">
                     <Building className="w-8 h-8 text-slate-300 mb-1" />
-                    <span className="text-[10px] font-semibold">No Logo</span>
+                    <span className="text-[10px] font-semibold">{logoLoadError ? "Emblem Fallback" : "No Logo"}</span>
                   </div>
                 )}
               </div>
@@ -358,7 +396,10 @@ export default function ClinicSettingsPage() {
                     <input
                       type="file"
                       accept="image/png, image/jpeg, image/svg+xml, image/webp"
-                      onChange={handleLogoFileChange}
+                      onChange={(e) => {
+                        setLogoLoadError(false);
+                        handleLogoFileChange(e);
+                      }}
                       className="hidden"
                     />
                   </label>
@@ -366,7 +407,10 @@ export default function ClinicSettingsPage() {
                   {logoUrl && (
                     <button
                       type="button"
-                      onClick={handleRemoveLogo}
+                      onClick={() => {
+                        setLogoLoadError(false);
+                        handleRemoveLogo();
+                      }}
                       className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 rounded-xl text-xs font-semibold transition"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -388,12 +432,31 @@ export default function ClinicSettingsPage() {
                   placeholder="https://example.com/logo.png"
                   value={logoUrl}
                   onChange={(e) => {
-                    setLogoUrl(e.target.value);
+                    const val = e.target.value;
+                    setLogoUrl(val);
                     setLogoFile(null);
-                    updateBrandingCache({ logo_url: e.target.value || null });
+                    setLogoLoadError(false);
+                    updateBrandingCache({ logo_url: val || null });
                   }}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-mono bg-white"
                 />
+
+                {isWebpageOrSearchUrl(logoUrl) && (
+                  <div className="flex items-start gap-1.5 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs mt-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Warning:</strong> This looks like a search engine or webpage URL rather than a direct image file. Please right-click the image on the web and select <em>&quot;Copy Image Address&quot;</em> (ending in .png, .jpg, .svg, or .webp).
+                    </span>
+                  </div>
+                )}
+                {logoLoadError && logoUrl && (
+                  <div className="flex items-start gap-1.5 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs mt-1.5">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Unable to load image from this URL. Cleanly falling back to the built-in medical crest emblem. Please verify the URL is a direct public image or upload an image file instead.
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>

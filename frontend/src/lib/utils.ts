@@ -43,3 +43,41 @@ export function formatCurrency(amount: number): string {
     maximumFractionDigits: 2,
   })}`;
 }
+
+/**
+ * Resolves an image URL cleanly whether it is a data URI, full HTTP/HTTPS URL,
+ * or relative backend upload path (e.g., /uploads/... or /api/v1/uploads/...).
+ */
+export function resolveImageUrl(url?: string | null): string {
+  if (!url || typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith("data:") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("http://") ||
+    trimmed.startsWith("https://")
+  ) {
+    return trimmed;
+  }
+  // Ensure leading slash for relative uploads
+  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+}
+
+/**
+ * Detects whether a URL looks like an HTML search engine results page or webpage rather than a raw direct image.
+ */
+export function isWebpageOrSearchUrl(url?: string | null): boolean {
+  if (!url || typeof url !== "string") return false;
+  const lower = url.toLowerCase().trim();
+  return (
+    lower.includes("google.com/url") ||
+    lower.includes("google.com/imgres") ||
+    lower.includes("google.com/search") ||
+    lower.includes("bing.com/images") ||
+    lower.includes("pinterest.com") ||
+    lower.includes("instagram.com") ||
+    lower.includes("facebook.com") ||
+    (lower.startsWith("http") && !lower.match(/\.(png|jpg|jpeg|webp|svg|gif|avif)(\?.*)?$/i) && lower.includes("search"))
+  );
+}

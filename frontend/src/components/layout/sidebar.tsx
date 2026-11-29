@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { useBranding } from "@/lib/branding-context";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   Calendar,
   Users,
@@ -36,14 +37,37 @@ interface NavItem {
 export const Sidebar: React.FC = () => {
   const pathname = usePathname();
   const { currentRole } = useAuth();
-  const { isOpen, close, isPinned, togglePin } = useSidebar();
+  const { isOpen, isMobileOpen, close, isPinned, togglePin } = useSidebar();
   const { settings } = useBranding();
 
   // Desktop hover state for mini-rail expand
   const [isHovered, setIsHovered] = useState(false);
+  const [logoError, setLogoError] = useState(false);
 
-  // Expanded on desktop if hovered or locked/pinned; always full width when mobile drawer is open
-  const isExpanded = isHovered || isPinned;
+  // Mobile drawer open state
+  const mobileOpen = isMobileOpen ?? isOpen;
+
+  // Desktop-specific expanded state
+  const isDesktopExpanded = isHovered || isPinned;
+
+  // Unified boolean: show labels on mobile when drawer is open, or on desktop when hovered/pinned
+  const showLabels = mobileOpen || isDesktopExpanded;
+
+  // Active role dashboard home destination (prevents kicking user back to public "/")
+  const dashboardHomeHref =
+    currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
+      ? "/dashboard/admin"
+      : currentRole === "DOCTOR"
+      ? "/dashboard/doctor"
+      : currentRole === "NURSE"
+      ? "/dashboard/nurse"
+      : currentRole === "RECEPTIONIST"
+      ? "/dashboard/receptionist"
+      : currentRole === "LAB_ASSISTANT"
+      ? "/dashboard/lab-reports"
+      : currentRole === "PATIENT"
+      ? "/patient/dashboard"
+      : "/dashboard";
 
   // Close mobile drawer on route change
   useEffect(() => {
@@ -61,6 +85,7 @@ export const Sidebar: React.FC = () => {
       { label: "Appointments", href: "/dashboard/appointments", icon: Calendar },
       { label: "Live Queue", href: "/dashboard/receptionist", icon: Clock },
       { label: "Lab Facilities (Tests)", href: "/dashboard/admin/lab-tests", icon: FlaskConical },
+      { label: "Lab Reports (EMR)", href: "/dashboard/lab-reports", icon: FileText },
       { label: "Hospital Units (Bed/Cabin/ICU/CCU)", href: "/dashboard/units", icon: Bed },
       { label: "Billing & Invoices", href: "/dashboard/billing", icon: CreditCard },
       { label: "Website & Logo CMS", href: "/admin/website-settings", icon: Settings },
@@ -82,6 +107,7 @@ export const Sidebar: React.FC = () => {
       { label: "Patient Portal", href: "/patient/dashboard", icon: Activity },
       { label: "Book Appointment", href: "/dashboard/appointments/book", icon: Calendar },
       { label: "Home Care Nurses", href: "/nurses", icon: Users },
+      { label: "Diagnostic Lab Reports", href: "/patient/lab-reports", icon: FlaskConical },
       { label: "My Prescriptions", href: "/dashboard/prescriptions", icon: FileText },
       { label: "My Bills & Receipts", href: "/patient/bills", icon: CreditCard },
       { label: "My Profile", href: "/patient/profile", icon: Users },
@@ -92,6 +118,13 @@ export const Sidebar: React.FC = () => {
       { label: "My Patient Bookings", href: "/dashboard/nurse", icon: Calendar },
       { label: "Nurse Profile & DP", href: "/dashboard/nurse/profile", icon: Users },
       { label: "Public Directory", href: "/nurses", icon: HeartPulse },
+    ];
+  } else if (currentRole === "LAB_ASSISTANT") {
+    navItems = [
+      { label: "Diagnostic Lab Reports", href: "/dashboard/lab-reports", icon: FlaskConical },
+      { label: "Lab Facilities & Tests", href: "/dashboard/admin/lab-tests", icon: FlaskConical },
+      { label: "Patients Directory", href: "/dashboard/patients", icon: Users },
+      { label: "Hospital Units", href: "/dashboard/units", icon: Bed },
     ];
   } else {
     // RECEPTIONIST default
@@ -108,10 +141,10 @@ export const Sidebar: React.FC = () => {
   return (
     <>
       {/* Mobile Drawer Backdrop Overlay (< lg) */}
-      {isOpen && (
+      {mobileOpen && (
         <div
           onClick={close}
-          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs lg:hidden transition-opacity duration-200"
+          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs lg:hidden transition-opacity duration-200"
           aria-hidden="true"
         />
       )}
@@ -120,25 +153,33 @@ export const Sidebar: React.FC = () => {
       <aside
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        className={`fixed inset-y-0 left-0 z-40 bg-slate-900 text-slate-100 flex flex-col min-h-screen border-r border-slate-800 transition-all duration-200 ease-out shrink-0 select-none ${isOpen ? "translate-x-0 w-64 shadow-2xl" : "-translate-x-full"
-          } lg:translate-x-0 ${isExpanded ? "lg:w-64 lg:shadow-2xl" : "lg:w-[72px]"
-          }`}
+        className={`fixed inset-y-0 left-0 z-40 bg-slate-900 text-slate-100 flex flex-col min-h-screen border-r border-slate-800 transition-all duration-200 ease-out shrink-0 select-none ${
+          mobileOpen
+            ? "translate-x-0 w-64 sm:w-72 shadow-2xl"
+            : "-translate-x-full w-64 sm:w-72"
+        } lg:translate-x-0 ${
+          isDesktopExpanded ? "lg:w-64 lg:shadow-2xl" : "lg:w-[72px]"
+        }`}
       >
         {/* Top Branding Header */}
         <div
-          className={`h-14 sm:h-16 flex items-center border-b border-slate-800 shrink-0 px-3.5 transition-all duration-200 ${isExpanded ? "justify-between" : "lg:justify-center justify-between"
-            }`}
+          className={`h-14 sm:h-16 flex items-center border-b border-slate-800 shrink-0 px-3.5 transition-all duration-200 ${
+            showLabels ? "justify-between" : "lg:justify-center justify-between"
+          }`}
         >
           <Link
-            href="/"
-            className={`flex items-center gap-3 min-w-0 hover:opacity-90 transition ${isExpanded ? "w-auto" : "lg:justify-center"
-              }`}
+            href={dashboardHomeHref}
+            onClick={close}
+            className={`flex items-center gap-3 min-w-0 hover:opacity-90 transition ${
+              showLabels ? "w-auto justify-start" : "lg:justify-center w-auto"
+            }`}
             title={settings?.hospital_name || "Mir Health"}
           >
-            {settings?.logo_url ? (
+            {settings?.logo_url && !logoError ? (
               <img
-                src={settings.logo_url}
+                src={resolveImageUrl(settings.logo_url)}
                 alt={settings?.hospital_name || "Logo"}
+                onError={() => setLogoError(true)}
                 className="w-9 h-9 rounded-xl object-contain bg-white/10 p-1 border border-slate-700 shrink-0"
               />
             ) : (
@@ -147,12 +188,13 @@ export const Sidebar: React.FC = () => {
               </div>
             )}
 
-            {/* Hospital Name & Tagline: Hidden on collapsed rail, smoothly visible on expanded */}
+            {/* Hospital Name & Tagline */}
             <div
-              className={`min-w-0 transition-all duration-200 ${isExpanded
-                ? "opacity-100 max-w-[145px]"
-                : "opacity-0 w-0 max-w-0 overflow-hidden lg:hidden"
-                }`}
+              className={`min-w-0 transition-all duration-200 ${
+                showLabels
+                  ? "opacity-100 w-auto max-w-[155px] sm:max-w-[170px]"
+                  : "lg:opacity-0 lg:w-0 lg:max-w-0 lg:overflow-hidden opacity-100 w-auto"
+              }`}
             >
               <span className="font-bold text-sm sm:text-base text-white tracking-tight truncate block whitespace-nowrap">
                 {settings?.hospital_name || "Mir Health"}
@@ -174,7 +216,7 @@ export const Sidebar: React.FC = () => {
           </button>
 
           {/* Desktop Pin Toggle Button (visible when expanded on lg+) */}
-          {isExpanded && (
+          {isDesktopExpanded && (
             <button
               type="button"
               onClick={togglePin}
@@ -183,8 +225,9 @@ export const Sidebar: React.FC = () => {
               aria-label={isPinned ? "Unpin sidebar" : "Pin sidebar"}
             >
               <Pin
-                className={`w-4 h-4 transition-transform ${isPinned ? "text-emerald-400 rotate-45" : "text-slate-400"
-                  }`}
+                className={`w-4 h-4 transition-transform ${
+                  isPinned ? "text-emerald-400 rotate-45" : "text-slate-400"
+                }`}
               />
             </button>
           )}
@@ -205,30 +248,33 @@ export const Sidebar: React.FC = () => {
                 key={item.href}
                 href={item.href}
                 onClick={close}
-                title={!isExpanded ? item.label : undefined}
-                className={`group relative flex items-center rounded-xl transition-all duration-200 min-h-[42px] ${isExpanded
-                  ? "px-3.5 py-2.5 gap-3 w-full justify-start"
-                  : "lg:w-11 lg:h-11 lg:p-0 lg:justify-center lg:mx-auto px-3.5 py-2.5 gap-3 w-full justify-start"
-                  } ${isActive
+                title={!showLabels ? item.label : undefined}
+                className={`group relative flex items-center rounded-xl transition-all duration-200 min-h-[42px] ${
+                  showLabels
+                    ? "px-3.5 py-2.5 gap-3 w-full justify-start"
+                    : "lg:w-11 lg:h-11 lg:p-0 lg:justify-center lg:mx-auto px-3.5 py-2.5 gap-3 w-full justify-start"
+                } ${
+                  isActive
                     ? "bg-[var(--brand-primary)] text-white shadow-sm font-semibold"
                     : "text-slate-300 hover:bg-slate-800/80 hover:text-white font-medium"
-                  }`}
+                }`}
               >
                 {/* Crisp centered 20px Lucide icon */}
                 <Icon className="w-5 h-5 shrink-0 transition-transform group-hover:scale-105" />
 
-                {/* Text Label: Hidden on collapsed rail, smoothly visible on expanded */}
+                {/* Text Label: always visible on mobile when open, and on expanded desktop */}
                 <span
-                  className={`text-sm whitespace-nowrap truncate transition-all duration-200 ${isExpanded
-                    ? "opacity-100 max-w-[180px]"
-                    : "opacity-0 w-0 max-w-0 overflow-hidden lg:hidden"
-                    }`}
+                  className={`text-sm whitespace-nowrap truncate transition-all duration-200 ${
+                    showLabels
+                      ? "opacity-100 w-auto max-w-[190px]"
+                      : "lg:opacity-0 lg:w-0 lg:max-w-0 lg:overflow-hidden opacity-100 w-auto"
+                  }`}
                 >
                   {item.label}
                 </span>
 
-                {/* Sleek Tooltip Preview when Rail is Collapsed */}
-                {!isExpanded && (
+                {/* Sleek Tooltip Preview when Rail is Collapsed on Desktop */}
+                {!showLabels && (
                   <div className="hidden lg:group-hover:flex absolute left-full ml-3 px-2.5 py-1 bg-slate-800 text-white text-xs font-semibold rounded-lg shadow-xl whitespace-nowrap pointer-events-none z-50 border border-slate-700 animate-in fade-in duration-150">
                     {item.label}
                   </div>
@@ -240,8 +286,11 @@ export const Sidebar: React.FC = () => {
 
         {/* Bottom Platform Tagline */}
         <div
-          className={`p-3 border-t border-slate-800 text-[11px] font-medium text-slate-400 text-center shrink-0 transition-all duration-200 ${isExpanded ? "opacity-100" : "lg:opacity-0 lg:h-0 lg:p-0 lg:overflow-hidden opacity-100"
-            }`}
+          className={`p-3 border-t border-slate-800 text-[11px] font-medium text-slate-400 text-center shrink-0 transition-all duration-200 ${
+            showLabels
+              ? "opacity-100"
+              : "lg:opacity-0 lg:h-0 lg:p-0 lg:overflow-hidden opacity-100"
+          }`}
         >
           <span className="whitespace-nowrap">Doctor & Clinic Platform</span>
         </div>

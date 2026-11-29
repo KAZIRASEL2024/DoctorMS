@@ -3,8 +3,10 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAuth } from "@/lib/auth-context";
 import { useBranding } from "@/lib/branding-context";
 import { BackButton } from "@/components/ui/back-button";
+import { resolveImageUrl } from "@/lib/utils";
 import {
   Stethoscope,
   Building,
@@ -16,6 +18,7 @@ import {
   FileText,
   Activity,
   LogIn,
+  LogOut,
   FlaskConical,
 } from "lucide-react";
 
@@ -32,8 +35,25 @@ interface PublicNavbarProps {
 
 export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettings, showBack = false }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const pathname = usePathname();
+  const { user, currentRole, logout } = useAuth();
   const { settings: contextSettings, isLoading } = useBranding();
+
+  const dashboardHref =
+    currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
+      ? "/dashboard/admin"
+      : currentRole === "DOCTOR"
+        ? "/dashboard/doctor"
+        : currentRole === "NURSE"
+          ? "/dashboard/nurse"
+          : currentRole === "RECEPTIONIST"
+            ? "/dashboard/receptionist"
+            : currentRole === "LAB_ASSISTANT"
+              ? "/dashboard/lab-reports"
+              : currentRole === "PATIENT"
+                ? "/patient/dashboard"
+                : "/dashboard";
 
   // Auto-close drawer on pathname change
   useEffect(() => {
@@ -54,10 +74,11 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               <BackButton fallbackHref="/" label="Home" />
             )}
             <Link href="/" className="flex items-center gap-2.5 sm:gap-3 group min-w-0">
-              {settings?.logo_url ? (
+              {settings?.logo_url && !logoError ? (
                 <img
-                  src={settings.logo_url}
+                  src={resolveImageUrl(settings.logo_url)}
                   alt={hospitalName || "Hospital"}
+                  onError={() => setLogoError(true)}
                   className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-contain border border-slate-200 shadow-xs shrink-0"
                 />
               ) : (
@@ -109,20 +130,43 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
 
           {/* Right Action CTAs */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Desktop Action CTAs */}
-            <Link
-              href="/login"
-              className="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-700 hover:text-emerald-600 hover:bg-slate-50 rounded-xl transition"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/register"
-              className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
-            >
-              <span>Patient Portal</span>
-              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </Link>
+            {user ? (
+              <>
+                <Link
+                  href={dashboardHref}
+                  className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                >
+                  <span>Go to Dashboard</span>
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition border border-rose-200"
+                  title="Sign out of current session"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {/* Desktop Action CTAs */}
+                <Link
+                  href="/login"
+                  className="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-700 hover:text-emerald-600 hover:bg-slate-50 rounded-xl transition"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                >
+                  <span>Patient Portal</span>
+                  <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                </Link>
+              </>
+            )}
 
             {/* Mobile Hamburger Drawer Toggle */}
             <button
@@ -153,10 +197,11 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {settings?.logo_url ? (
+                  {settings?.logo_url && !logoError ? (
                     <img
-                      src={settings.logo_url}
+                      src={resolveImageUrl(settings.logo_url)}
                       alt={hospitalName || "Hospital"}
+                      onError={() => setLogoError(true)}
                       className="w-8 h-8 rounded-xl object-contain border border-slate-200 shadow-xs shrink-0"
                     />
                   ) : (
@@ -211,11 +256,10 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <Link
                   href="/lab-facilities"
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition min-h-[44px] ${
-                    pathname === "/lab-facilities"
-                      ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-                  }`}
+                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition min-h-[44px] ${pathname === "/lab-facilities"
+                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                    }`}
                 >
                   <FlaskConical className="w-4 h-4 text-emerald-600 shrink-0" />
                   <span>Lab Facilities</span>
@@ -239,23 +283,60 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
 
             {/* Drawer Footer Actions */}
             <div className="pt-5 border-t border-slate-100 space-y-2.5">
-              <Link
-                href="/login"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 transition min-h-[42px]"
-              >
-                <LogIn className="w-4 h-4 text-slate-600" />
-                <span>Sign In to Portal</span>
-              </Link>
+              {user ? (
+                <>
+                  <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl">
+                    <p className="text-xs font-bold text-emerald-900 truncate">
+                      {user.first_name} {user.last_name}
+                    </p>
+                    <p className="text-[10px] text-emerald-700 truncate">{user.email}</p>
+                    <span className="inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-200/80 text-emerald-800">
+                      {currentRole || "AUTHENTICATED"}
+                    </span>
+                  </div>
 
-              <Link
-                href="/register"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 shadow-xs transition min-h-[42px]"
-              >
-                <span>Patient Portal & Appointments</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
+                  <Link
+                    href={dashboardHref}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 shadow-xs transition min-h-[42px]"
+                  >
+                    <span>Go to Dashboard</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full py-2 px-4 text-rose-600 hover:bg-rose-50 border border-rose-200 font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 transition min-h-[40px]"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Logout</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link
+                    href="/login"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 transition min-h-[42px]"
+                  >
+                    <LogIn className="w-4 h-4 text-slate-600" />
+                    <span>Sign In to Portal</span>
+                  </Link>
+
+                  <Link
+                    href="/register"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl text-xs sm:text-sm text-center flex items-center justify-center gap-2 shadow-xs transition min-h-[42px]"
+                  >
+                    <span>Patient Portal & Appointments</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+                </>
+              )}
 
               <div className="text-[10px] text-slate-400 text-center pt-1">
                 24/7 Clinical & Emergency Support

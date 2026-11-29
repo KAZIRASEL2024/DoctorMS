@@ -7,6 +7,7 @@ import { Appointment, DoctorProfile, AppointmentStatus } from "@/types";
 import { Calendar, Plus, Filter, CheckCircle, Clock, XCircle, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
+import { resolveImageUrl } from "@/lib/utils";
 
 export default function AppointmentsMasterPage() {
   const queryClient = useQueryClient();
@@ -154,7 +155,14 @@ export default function AppointmentsMasterPage() {
                     <td className="py-3.5 px-4 text-slate-800 text-xs font-medium whitespace-nowrap">
                       <div className="flex items-center gap-2">
                         {a.doctor_avatar ? (
-                          <img src={a.doctor_avatar} alt="" className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0" />
+                          <img
+                            src={resolveImageUrl(a.doctor_avatar)}
+                            alt=""
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = "none";
+                            }}
+                            className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0"
+                          />
                         ) : null}
                         <span className="truncate">{a.doctor_name}</span>
                       </div>
