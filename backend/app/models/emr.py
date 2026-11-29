@@ -278,6 +278,7 @@ class LabTest(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     sample_type: Mapped[str] = mapped_column(String(100), nullable=False, default="Blood")
     price_bdt: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=500.0)
     report_delivery_time: Mapped[str] = mapped_column(String(100), nullable=False, default="Same Day (4 Hours)")
+    room_number: Mapped[str] = mapped_column(String(100), nullable=False, default="Room 102 (Pathology Wing)")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 

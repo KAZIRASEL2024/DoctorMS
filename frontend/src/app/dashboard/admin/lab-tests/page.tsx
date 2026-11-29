@@ -40,6 +40,7 @@ interface LabTestItem {
   sample_type: string;
   price_bdt: number;
   report_delivery_time: string;
+  room_number?: string;
   is_active: boolean;
   description?: string;
   created_at?: string;

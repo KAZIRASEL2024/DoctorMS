@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import {
@@ -18,6 +19,7 @@ import {
   Eye,
   HeartPulse,
   Star,
+  FlaskConical,
 } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import {
@@ -95,6 +97,16 @@ export default function PatientBillsPage() {
               Review your hospital consultations, bed charges, and official printable tax receipts.
             </p>
           </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <Link
+            href="/lab-facilities"
+            className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+          >
+            <FlaskConical className="w-4 h-4 text-emerald-600" />
+            <span>Book Lab Tests</span>
+          </Link>
         </div>
       </div>
 

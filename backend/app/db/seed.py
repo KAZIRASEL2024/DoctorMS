@@ -673,6 +673,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 450.0,
             "report_delivery_time": "Same Day (4 Hours)",
+            "room_number": "Room 102 (Pathology & Blood Collection)",
             "description": "Comprehensive automated blood count assessing Hemoglobin, RBC, WBC differential, Platelets, and ESR.",
         },
         {
@@ -682,6 +683,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 200.0,
             "report_delivery_time": "Same Day (2 Hours)",
+            "room_number": "Room 102 (Pathology & Blood Collection)",
             "description": "Essential diagnostic test measuring plasma glucose levels following 8–10 hours of fasting.",
         },
         {
@@ -691,6 +693,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 1200.0,
             "report_delivery_time": "Same Day (6 Hours)",
+            "room_number": "Room 104 (Clinical Biochemistry Wing)",
             "description": "Complete cardiovascular lipid panel: Total Cholesterol, HDL, LDL, VLDL, and Triglycerides.",
         },
         {
@@ -700,6 +703,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 1000.0,
             "report_delivery_time": "1 Day",
+            "room_number": "Room 104 (Clinical Biochemistry Wing)",
             "description": "Gold-standard 3-month average glycemic control assessment for diabetes mellitus management.",
         },
         {
@@ -709,6 +713,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 1100.0,
             "report_delivery_time": "Same Day (6 Hours)",
+            "room_number": "Room 104 (Clinical Biochemistry Wing)",
             "description": "Hepatic screen: SGPT (ALT), SGOT (AST), Alkaline Phosphatase, Total Bilirubin, and Total Protein/Albumin.",
         },
         {
@@ -718,6 +723,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 400.0,
             "report_delivery_time": "Same Day (4 Hours)",
+            "room_number": "Room 104 (Clinical Biochemistry Wing)",
             "description": "Kidney renal clearance function measurement with calculated estimated eGFR.",
         },
         {
@@ -727,6 +733,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 1800.0,
             "report_delivery_time": "1 Day",
+            "room_number": "Room 102 (Pathology & Blood Collection)",
             "description": "Comprehensive immunoassay evaluating thyroid endocrine function, hypothyroidism, and hyperthyroidism.",
         },
         {
@@ -736,6 +743,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Imaging",
             "price_bdt": 600.0,
             "report_delivery_time": "Same Day (2 Hours)",
+            "room_number": "Room 201 (Digital X-Ray Wing)",
             "description": "High-resolution digital chest radiography for cardiopulmonary, bronchial, and pleural evaluation.",
         },
         {
@@ -745,6 +753,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Non-Invasive",
             "price_bdt": 500.0,
             "report_delivery_time": "Instant (30 Mins)",
+            "room_number": "Room 108 (Cardiology & ECG Suite)",
             "description": "Precision electrocardiogram diagnosing cardiac rhythms, myocardial ischemia, and arrhythmias.",
         },
         {
@@ -754,6 +763,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Imaging",
             "price_bdt": 2800.0,
             "report_delivery_time": "Same Day (4 Hours)",
+            "room_number": "Room 108 (Cardiology & Echo Suite)",
             "description": "Advanced 2D transthoracic ultrasound assessing cardiac chambers, ejection fraction (LVEF), and valvular flow.",
         },
         {
@@ -763,6 +773,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Imaging",
             "price_bdt": 1500.0,
             "report_delivery_time": "Same Day (3 Hours)",
+            "room_number": "Room 204 (Ultrasound & USG Suite)",
             "description": "Detailed real-time sonic scan of hepatobiliary, gallbladder, kidneys, spleen, pancreas, and pelvis.",
         },
         {
@@ -772,6 +783,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Imaging",
             "price_bdt": 8500.0,
             "report_delivery_time": "2 Days",
+            "room_number": "Room 208 (Advanced MRI Suite)",
             "description": "High-field 1.5 Tesla cranial magnetic resonance imaging of brain parenchyma and neurovascular structures.",
         },
         {
@@ -781,6 +793,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Urine",
             "price_bdt": 250.0,
             "report_delivery_time": "Same Day (2 Hours)",
+            "room_number": "Room 102 (Pathology & Sample Collection)",
             "description": "Urinalysis screening for proteinuria, glucose, pus cells, RBCs, casts, and urinary tract infection (UTI).",
         },
         {
@@ -790,6 +803,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 900.0,
             "report_delivery_time": "Same Day (4 Hours)",
+            "room_number": "Room 104 (Clinical Biochemistry Wing)",
             "description": "Automated ion-selective electrode measurement for systemic fluid, electrolyte, and acid-base balance.",
         },
         {
@@ -799,6 +813,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             "sample_type": "Blood",
             "price_bdt": 800.0,
             "report_delivery_time": "Same Day (2 Hours)",
+            "room_number": "Room 102 (Pathology & Blood Collection)",
             "description": "Rapid immunoassay for early acute dengue detection (NS1) along with IgG and IgM antibody titres.",
         },
     ]
@@ -812,6 +827,7 @@ async def sync_lab_tests(db: AsyncSession, clinic_id: uuid.UUID):
             sample_type=td["sample_type"],
             price_bdt=td["price_bdt"],
             report_delivery_time=td["report_delivery_time"],
+            room_number=td.get("room_number", "Room 102 (Pathology Wing)"),
             is_active=True,
             description=td["description"],
         )

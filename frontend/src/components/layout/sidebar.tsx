@@ -26,6 +26,7 @@ import {
   Pin,
   X,
   FlaskConical,
+  Receipt,
 } from "lucide-react";
 
 interface NavItem {
@@ -87,6 +88,7 @@ export const Sidebar: React.FC = () => {
       { label: "Lab Facilities (Tests)", href: "/dashboard/admin/lab-tests", icon: FlaskConical },
       { label: "Lab Reports (EMR)", href: "/dashboard/lab-reports", icon: FileText },
       { label: "Hospital Units (Bed/Cabin/ICU/CCU)", href: "/dashboard/units", icon: Bed },
+      { label: "Accounts & Receipts", href: "/dashboard/accounts", icon: Receipt },
       { label: "Billing & Invoices", href: "/dashboard/billing", icon: CreditCard },
       { label: "Website & Logo CMS", href: "/admin/website-settings", icon: Settings },
       { label: "Clinic Profile", href: "/dashboard/settings", icon: Building2 },
@@ -106,6 +108,7 @@ export const Sidebar: React.FC = () => {
     navItems = [
       { label: "Patient Portal", href: "/patient/dashboard", icon: Activity },
       { label: "Book Appointment", href: "/dashboard/appointments/book", icon: Calendar },
+      { label: "Book Lab Tests", href: "/lab-facilities", icon: FlaskConical },
       { label: "Home Care Nurses", href: "/nurses", icon: Users },
       { label: "Diagnostic Lab Reports", href: "/patient/lab-reports", icon: FlaskConical },
       { label: "My Prescriptions", href: "/dashboard/prescriptions", icon: FileText },
@@ -131,6 +134,8 @@ export const Sidebar: React.FC = () => {
     navItems = [
       { label: "Live Waiting Room", href: "/dashboard/receptionist", icon: Clock },
       { label: "Book Appointment", href: "/dashboard/appointments/book", icon: Calendar },
+      { label: "Book Lab Tests", href: "/lab-facilities", icon: FlaskConical },
+      { label: "Accounts & Receipts", href: "/dashboard/accounts", icon: Receipt },
       { label: "Register Patient", href: "/dashboard/patients/new", icon: UserPlus },
       { label: "Hospital Units", href: "/dashboard/units", icon: Bed },
       { label: "Billing Desk", href: "/dashboard/billing", icon: CreditCard },

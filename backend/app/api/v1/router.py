@@ -25,6 +25,7 @@ from app.api.v1.lab_tests import (
     public_router as public_lab_tests_router,
     admin_router as admin_lab_tests_router,
     patient_reports_router,
+    lab_orders_router,
 )
 
 api_v1_router = APIRouter()
@@ -56,4 +57,5 @@ api_v1_router.include_router(lab_reports_router)
 api_v1_router.include_router(public_lab_tests_router)
 api_v1_router.include_router(admin_lab_tests_router)
 api_v1_router.include_router(patient_reports_router)
+api_v1_router.include_router(lab_orders_router)
 api_v1_router.add_api_route("/patient/me/lab-reports", list_lab_reports, methods=["GET"], tags=["Lab Reports"])
