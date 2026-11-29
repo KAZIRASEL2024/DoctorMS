@@ -5,6 +5,7 @@ import { ReactQueryProvider } from "@/lib/query-provider";
 import { AuthProvider } from "@/lib/auth-context";
 import { BrandingProvider, WebsiteSettings, DEFAULT_BRAND_COLORS } from "@/lib/branding-context";
 import { SidebarProvider } from "@/lib/sidebar-context";
+import { ProfilePreviewProvider } from "@/context/profile-preview-context";
 
 const inter = Inter({ subsets: ["latin"], display: "swap" });
 
@@ -72,7 +73,9 @@ export default async function RootLayout({
         <ReactQueryProvider>
           <AuthProvider>
             <BrandingProvider initialBranding={initialBranding}>
-              <SidebarProvider>{children}</SidebarProvider>
+              <SidebarProvider>
+                <ProfilePreviewProvider>{children}</ProfilePreviewProvider>
+              </SidebarProvider>
             </BrandingProvider>
           </AuthProvider>
         </ReactQueryProvider>

@@ -270,6 +270,7 @@ async def seed_demo_data(db: AsyncSession):
         await sync_patient_lab_reports(db, clinic_obj.id)
         await sync_nurse_reviews(db, clinic_obj.id)
         await sync_lab_assistant(db, clinic_obj.id)
+        await sync_accountant(db, clinic_obj.id)
         # Ensure admin@metrohealth.com has SUPER_ADMIN role
         admin_res = await db.execute(select(User).where(User.email == "admin@metrohealth.com"))
         admin_obj = admin_res.scalar_one_or_none()
@@ -993,6 +994,61 @@ async def sync_lab_assistant(db: AsyncSession, clinic_id: uuid.UUID):
     elif lab_user.system_role != SystemRole.LAB_ASSISTANT:
         lab_user.system_role = SystemRole.LAB_ASSISTANT
         await db.commit()
+
+
+async def sync_accountant(db: AsyncSession, clinic_id: uuid.UUID):
+    """Ensures demo accountant account exists for testing billing, cash collection, and accounts ledger."""
+    acc_res = await db.execute(select(User).where(User.email == "accounts@metrohealth.com"))
+    acc_user = acc_res.scalar_one_or_none()
+    if not acc_user:
+        acc_user = User(
+            email="accounts@metrohealth.com",
+            hashed_password=hash_password("Pass@1234"),
+            first_name="Nafis",
+            last_name="Rahman",
+            system_role=SystemRole.ACCOUNTANT,
+            is_active=True,
+            is_email_verified=True
+        )
+        db.add(acc_user)
+        await db.flush()
+
+        staff = ClinicStaff(
+            clinic_id=clinic_id,
+            user_id=acc_user.id,
+            role=ClinicRole.ACCOUNTANT,
+            designation="Senior Accountant & Billing Officer",
+            department="Accounts & Finance",
+            is_active=True
+        )
+        db.add(staff)
+        await db.commit()
+        print("Seeded demo Accountant account (accounts@metrohealth.com / Pass@1234).")
+    else:
+        updated = False
+        if acc_user.system_role != SystemRole.ACCOUNTANT:
+            acc_user.system_role = SystemRole.ACCOUNTANT
+            updated = True
+        st_res = await db.execute(select(ClinicStaff).where(ClinicStaff.user_id == acc_user.id))
+        staff_obj = st_res.scalar_one_or_none()
+        if not staff_obj:
+            staff_obj = ClinicStaff(
+                clinic_id=clinic_id,
+                user_id=acc_user.id,
+                role=ClinicRole.ACCOUNTANT,
+                designation="Senior Accountant & Billing Officer",
+                department="Accounts & Finance",
+                is_active=True
+            )
+            db.add(staff_obj)
+            updated = True
+        elif staff_obj.role != ClinicRole.ACCOUNTANT:
+            staff_obj.role = ClinicRole.ACCOUNTANT
+            updated = True
+        if updated:
+            await db.commit()
+            print("Updated demo Accountant account role to ACCOUNTANT.")
+
 
 
 

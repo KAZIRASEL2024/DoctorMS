@@ -66,6 +66,7 @@ class ConfirmPaymentRequest(BaseModel):
     payment_method: str = Field(default="Cash")  # Cash, bKash/Nagad, Card
     amount_paid: Optional[float] = None
     amount_bdt: Optional[float] = None
+    amount_received: Optional[float] = None
     notes: Optional[str] = None
 
 
@@ -121,6 +122,7 @@ class InvoiceResponse(BaseModel):
     nurse_booking_id: Optional[uuid.UUID] = None
     has_reviewed: bool = False
     submitted_rating: Optional[int] = None
+    change_returned: Optional[float] = 0.0
     line_items: List[LineItemBreakdown] = []
 
     class Config:

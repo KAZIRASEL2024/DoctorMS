@@ -1,7 +1,7 @@
 """Digital E-Prescription API Endpoints with Instant PDF & QR Code Verification."""
 import uuid
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +25,7 @@ from app.schemas.prescription import (
 from app.services.pdf_service import (
     generate_verification_hash, build_prescription_pdf, build_prescription_html
 )
+from app.api.v1.appointments import resolve_patient_display_name
 
 router = APIRouter(prefix="/prescriptions", tags=["E-Prescriptions"])
 
@@ -107,7 +108,7 @@ async def list_prescriptions(
         select(Prescription)
         .options(
             selectinload(Prescription.items),
-            selectinload(Prescription.patient),
+            selectinload(Prescription.patient).selectinload(Patient.user),
             selectinload(Prescription.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user),
             selectinload(Prescription.encounter)
         )
@@ -169,7 +170,7 @@ async def list_prescriptions(
                     full = f"{u.first_name} {u.last_name}".strip()
                     doc_display = full if full.lower().startswith(("dr.", "dr ", "prof.", "prof ")) else f"Dr. {full}"
 
-        p_name = f"{rx.patient.first_name} {rx.patient.last_name}" if rx.patient else "Patient"
+        p_name = resolve_patient_display_name(rx.patient)
         p_mrn = rx.patient.mrn if rx.patient else "N/A"
         p_phone = rx.patient.phone if rx.patient else None
         p_gender = rx.patient.gender.value if rx.patient and hasattr(rx.patient.gender, "value") else (str(rx.patient.gender) if rx.patient else None)
@@ -268,6 +269,19 @@ async def submit_consultation_treatment(
     patient = appointment.patient
     doctor = appointment.doctor
     clinic_id = appointment.clinic_id or tenant.clinic_id
+
+    # Strict slot lock guard: cannot consult future appointment before scheduled slot time unless already checked in or in consultation
+    if appointment.status not in (AppointmentStatus.IN_CONSULTATION, AppointmentStatus.CHECKED_IN) and appointment.start_time:
+        now_utc = datetime.now(timezone.utc)
+        appt_time = appointment.start_time
+        if appt_time.tzinfo is None:
+            appt_time = appt_time.replace(tzinfo=timezone.utc)
+        if appt_time > now_utc + timedelta(minutes=5):
+            slot_str = appt_time.strftime("%b %d, %Y • %I:%M %p")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Slot is locked until scheduled appointment time ({slot_str}). Please use 'Manage Slot / Swap' to reschedule if seeing the patient now."
+            )
 
     chief_complaint = request.symptoms or appointment.reason_for_visit or "Clinical Consultation"
     clinical_summary = f"Diagnosis: {request.diagnosis or 'Consultation'} | Facility: {request.bed_assignment or 'OPD'}"
@@ -382,7 +396,7 @@ async def submit_consultation_treatment(
         patient_id=patient.id,
         doctor_id=doctor.id,
         prescription_code=prescription.prescription_code,
-        patient_name=f"{patient.first_name} {patient.last_name}",
+        patient_name=resolve_patient_display_name(patient),
         patient_mrn=patient.mrn,
         patient_phone=patient.phone,
         patient_age=p_age,

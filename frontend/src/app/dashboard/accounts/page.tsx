@@ -11,6 +11,7 @@ import {
   InvoiceReceiptModal,
   InvoiceModalData,
 } from "@/components/billing/invoice-receipt-modal";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   Receipt,
   Search,
@@ -33,7 +34,6 @@ import {
   ShieldCheck,
   X,
   Plus,
-  DollarSign,
   ArrowRight,
   Sparkles,
 } from "lucide-react";
@@ -69,6 +69,7 @@ export default function AccountsDeskPage() {
   const queryClient = useQueryClient();
   const { user, currentRole } = useAuth();
   const { settings } = useBranding();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Search and Filters
   const [searchTerm, setSearchTerm] = useState("");
@@ -115,33 +116,54 @@ export default function AccountsDeskPage() {
 
   // Client-side quick filter & statistics
   const metrics = useMemo(() => {
-    let totalInvoiced = 0;
-    let totalCollected = 0;
-    let totalDue = 0;
-    let labTestCount = 0;
+    let todayCashCollection = 0;
+    let onlineSSLCommerzCollection = 0;
+    let totalPendingDues = 0;
+    let verifiedPaidReceiptsCount = 0;
 
     invoices.forEach((inv) => {
       const amt = Number(inv.amount_bdt || 0);
       const paid = Number(inv.paid_amount_bdt || 0);
       const due = Number(inv.due_amount_bdt || 0);
+      const isPaid = inv.payment_status === "Paid" || due <= 0;
+      const mLower = (inv.payment_method || "").toLowerCase();
 
-      totalInvoiced += amt;
-      totalCollected += paid;
-      totalDue += due;
-
-      if (inv.bill_type?.toLowerCase().includes("lab")) {
-        labTestCount++;
+      if (isPaid) {
+        verifiedPaidReceiptsCount++;
+        if (
+          mLower.includes("sslcommerz") ||
+          mLower.includes("bkash") ||
+          mLower.includes("nagad") ||
+          mLower.includes("rocket") ||
+          mLower.includes("upay") ||
+          mLower.includes("card") ||
+          mLower.includes("online")
+        ) {
+          onlineSSLCommerzCollection += paid;
+        } else {
+          todayCashCollection += paid;
+        }
+      } else {
+        totalPendingDues += due;
       }
     });
 
-    return { totalInvoiced, totalCollected, totalDue, labTestCount };
+    return {
+      todayCashCollection,
+      onlineSSLCommerzCollection,
+      totalPendingDues,
+      verifiedPaidReceiptsCount,
+    };
   }, [invoices]);
 
   // Handle open payment collection modal
   const handleOpenPaymentCollection = (inv: InvoiceRecord) => {
     setCollectingInvoice(inv);
     setPaymentMethod("Cash");
-    setAmountPaid(Number(inv.due_amount_bdt || inv.amount_bdt || 0));
+    const total = Number(inv.amount_bdt || 0);
+    const paid = Number(inv.paid_amount_bdt || 0);
+    const due = Number(inv.due_amount_bdt !== undefined && inv.due_amount_bdt !== null ? inv.due_amount_bdt : Math.max(0, total - paid));
+    setAmountPaid(due > 0 ? due : total);
     setCashierNotes("");
     setActionError(null);
   };
@@ -159,6 +181,8 @@ export default function AccountsDeskPage() {
           method: "POST",
           body: JSON.stringify({
             payment_method: paymentMethod,
+            amount_received: amountPaid,
+            amount_paid: amountPaid,
             amount_bdt: amountPaid,
             notes: cashierNotes || `Collected via ${paymentMethod} at Central Accounts Desk`,
           }),
@@ -168,6 +192,7 @@ export default function AccountsDeskPage() {
       // Invalidate queries
       queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["all-invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: ["admin-patient-lab-reports"] });
 
       showToast(`Payment of ৳${amountPaid.toLocaleString()} confirmed for Invoice #${collectingInvoice.invoice_number}`);
@@ -243,58 +268,62 @@ export default function AccountsDeskPage() {
         </div>
       </div>
 
-      {/* Metrics Row */}
+      {/* Glassy KPI Metrics Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase tracking-wider">
-            <span>Total Collected</span>
-            <span className="p-1.5 rounded-lg bg-emerald-50 text-emerald-600">
-              <CheckCircle2 className="w-4 h-4" />
+        {/* Today's Cash Collection */}
+        <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-emerald-100 p-5 shadow-xs hover:shadow-md transition">
+          <div className="flex items-center justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
+            <span>Today's Cash Collection</span>
+            <span className="p-2 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
+              <Banknote className="w-4 h-4" />
             </span>
           </div>
           <div className="text-2xl font-black text-emerald-700 mt-2 font-mono tabular-nums">
-            ৳{metrics.totalCollected.toLocaleString(undefined, { minimumFractionDigits: 0 })}
+            ৳{metrics.todayCashCollection.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Verified Paid Receipts</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Counter & Physical Cash Settled</div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase tracking-wider">
-            <span>Outstanding Due</span>
-            <span className="p-1.5 rounded-lg bg-rose-50 text-rose-600">
+        {/* Online SSLCommerz Collection */}
+        <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-cyan-100 p-5 shadow-xs hover:shadow-md transition">
+          <div className="flex items-center justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
+            <span>Online SSLCommerz</span>
+            <span className="p-2 rounded-xl bg-cyan-50 text-cyan-600 border border-cyan-100">
+              <Smartphone className="w-4 h-4" />
+            </span>
+          </div>
+          <div className="text-2xl font-black text-cyan-700 mt-2 font-mono tabular-nums">
+            ৳{metrics.onlineSSLCommerzCollection.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">bKash, Nagad, Rocket & Cards</div>
+        </div>
+
+        {/* Total Pending Dues */}
+        <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-rose-100 p-5 shadow-xs hover:shadow-md transition">
+          <div className="flex items-center justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
+            <span>Total Pending Dues</span>
+            <span className="p-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-100">
               <Clock className="w-4 h-4" />
             </span>
           </div>
           <div className="text-2xl font-black text-rose-600 mt-2 font-mono tabular-nums">
-            ৳{metrics.totalDue.toLocaleString(undefined, { minimumFractionDigits: 0 })}
+            ৳{metrics.totalPendingDues.toLocaleString(undefined, { minimumFractionDigits: 2 })}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Awaiting Cashier Settlement</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Awaiting Counter / Online Settle</div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase tracking-wider">
-            <span>Diagnostic Orders</span>
-            <span className="p-1.5 rounded-lg bg-cyan-50 text-cyan-600">
-              <FlaskConical className="w-4 h-4" />
+        {/* Verified Paid Receipts */}
+        <div className="bg-white/90 backdrop-blur-sm rounded-2xl border border-purple-100 p-5 shadow-xs hover:shadow-md transition">
+          <div className="flex items-center justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
+            <span>Verified Paid Receipts</span>
+            <span className="p-2 rounded-xl bg-purple-50 text-purple-600 border border-purple-100">
+              <ShieldCheck className="w-4 h-4" />
             </span>
           </div>
-          <div className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-            {metrics.labTestCount}
+          <div className="text-2xl font-black text-purple-700 mt-2 font-mono tabular-nums">
+            {metrics.verifiedPaidReceiptsCount}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">Lab Test Packages</div>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs text-slate-500 font-semibold uppercase tracking-wider">
-            <span>Total Invoices</span>
-            <span className="p-1.5 rounded-lg bg-purple-50 text-purple-600">
-              <Receipt className="w-4 h-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
-            {invoices.length}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">All Recorded Transactions</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Official Stamped Proof Invoices</div>
         </div>
       </div>
 
@@ -400,6 +429,7 @@ export default function AccountsDeskPage() {
                   <th className="py-3 px-4">Patient Demographics</th>
                   <th className="py-3 px-4">Service & Diagnostic Tests</th>
                   <th className="py-3 px-4 text-right">Total (৳)</th>
+                  <th className="py-3 px-4 text-right">Paid (৳)</th>
                   <th className="py-3 px-4 text-right">Due (৳)</th>
                   <th className="py-3 px-4 text-center">Status</th>
                   <th className="py-3 px-4 text-right">Cashier Actions</th>
@@ -407,7 +437,15 @@ export default function AccountsDeskPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {invoices.map((inv) => {
-                  const isPaid = Number(inv.due_amount_bdt) <= 0 || inv.payment_status?.toUpperCase() === "PAID";
+                  const totalAmt = Number(inv.amount_bdt || 0);
+                  const paidAmt = Number(inv.paid_amount_bdt || 0);
+                  const dueAmt = Number(
+                    inv.due_amount_bdt !== undefined && inv.due_amount_bdt !== null
+                      ? inv.due_amount_bdt
+                      : Math.max(0, totalAmt - paidAmt)
+                  );
+                  const isPaid = dueAmt <= 0 || inv.payment_status?.toUpperCase() === "PAID";
+                  const isPartial = !isPaid && paidAmt > 0;
                   const isLab = inv.bill_type?.toLowerCase().includes("lab");
 
                   return (
@@ -425,11 +463,51 @@ export default function AccountsDeskPage() {
 
                       {/* Patient Demographics */}
                       <td className="py-3.5 px-4 min-w-[180px]">
-                        <div className="font-bold text-slate-900">{inv.patient_name || "Patient"}</div>
+                        <button
+                          onClick={() =>
+                            openPatientProfile(inv.patient_id ?? inv.patient_mrn ?? inv.patient_name, {
+                              name: inv.patient_name,
+                              mrn: inv.patient_mrn,
+                              phone: inv.patient_phone,
+                              address: inv.patient_address,
+                            })
+                          }
+                          className="font-bold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                          title="Click to view Patient Profile"
+                        >
+                          {inv.patient_name || "Patient"}
+                        </button>
                         <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-                          <span className="font-mono font-semibold text-slate-700">{inv.patient_mrn || "MRN-N/A"}</span>
+                          <button
+                            onClick={() =>
+                              openPatientProfile(inv.patient_id ?? inv.patient_mrn ?? inv.patient_name, {
+                                name: inv.patient_name,
+                                mrn: inv.patient_mrn,
+                                phone: inv.patient_phone,
+                                address: inv.patient_address,
+                              })
+                            }
+                            className="font-mono font-semibold text-slate-700 hover:text-emerald-700 hover:underline cursor-pointer"
+                            title="Click to view Patient Profile"
+                          >
+                            {inv.patient_mrn || "MRN-N/A"}
+                          </button>
                           {inv.patient_phone && <span>• 📞 {inv.patient_phone}</span>}
                         </div>
+                        {inv.doctor_name && (
+                          <button
+                            onClick={() =>
+                              openDoctorProfile(inv.doctor_name!, {
+                                name: inv.doctor_name,
+                                specialization: inv.doctor_specialty,
+                              })
+                            }
+                            className="text-[11px] text-slate-600 hover:text-emerald-700 hover:underline cursor-pointer flex items-center gap-1 mt-0.5"
+                            title="Click to view Doctor Profile"
+                          >
+                            <span>Dr. {inv.doctor_name}</span>
+                          </button>
+                        )}
                       </td>
 
                       {/* Service & Itemized Tests with Room Numbers */}
@@ -478,13 +556,18 @@ export default function AccountsDeskPage() {
 
                       {/* Total Amount */}
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
-                        ৳{Number(inv.amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        ৳{totalAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </td>
+
+                      {/* Paid Amount */}
+                      <td className="py-3.5 px-4 text-right font-mono font-semibold text-emerald-700 whitespace-nowrap">
+                        ৳{paidAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                       </td>
 
                       {/* Due Amount */}
                       <td className="py-3.5 px-4 text-right font-mono font-bold whitespace-nowrap">
-                        <span className={Number(inv.due_amount_bdt) > 0 ? "text-rose-600" : "text-emerald-700"}>
-                          ৳{Number(inv.due_amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        <span className={dueAmt > 0 ? "text-rose-600" : "text-emerald-700"}>
+                          ৳{dueAmt.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                       </td>
 
@@ -500,9 +583,19 @@ export default function AccountsDeskPage() {
                               <span className="text-[10px] text-slate-500 mt-0.5">({inv.payment_method})</span>
                             )}
                           </div>
+                        ) : isPartial ? (
+                          <div className="inline-flex flex-col items-center">
+                            <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold text-[11px] flex items-center gap-1">
+                              <Clock className="w-3.5 h-3.5 text-amber-600" />
+                              <span>Partial</span>
+                            </span>
+                            <span className="text-[10px] text-amber-800 font-mono mt-0.5 font-semibold">
+                              (Due: ৳{dueAmt.toLocaleString()})
+                            </span>
+                          </div>
                         ) : (
                           <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5 text-rose-500" />
+                            <AlertCircle className="w-3.5 h-3.5 text-rose-500" />
                             <span>Due</span>
                           </span>
                         )}
@@ -511,7 +604,7 @@ export default function AccountsDeskPage() {
                       {/* Cashier Actions */}
                       <td className="py-3.5 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1.5">
-                          {!isPaid ? (
+                          {dueAmt > 0 && (
                             <button
                               type="button"
                               onClick={() => handleOpenPaymentCollection(inv)}
@@ -520,7 +613,9 @@ export default function AccountsDeskPage() {
                               <Banknote className="w-3.5 h-3.5" />
                               <span>Collect Payment</span>
                             </button>
-                          ) : (
+                          )}
+
+                          {(isPaid || isPartial) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -530,7 +625,7 @@ export default function AccountsDeskPage() {
                               className="px-3 py-1.5 bg-white border border-emerald-600 text-emerald-700 hover:bg-emerald-50 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
                             >
                               <Printer className="w-3.5 h-3.5 text-emerald-600" />
-                              <span>Print Money Receipt</span>
+                              <span>{isPaid ? "Print Money Receipt" : "Print Partial Receipt"}</span>
                             </button>
                           )}
 
@@ -559,145 +654,266 @@ export default function AccountsDeskPage() {
       {/* ========================================================================= */}
       {/* COLLECT PAYMENT & ISSUE MONEY RECEIPT MODAL                                */}
       {/* ========================================================================= */}
-      {collectingInvoice && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto animate-in fade-in">
-          <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col">
-            {/* Modal Header */}
-            <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
-                  <Banknote className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-extrabold text-base text-slate-900">Collect Accounts Payment</h3>
-                  <p className="text-xs text-slate-500">
-                    Invoice #{collectingInvoice.invoice_number} • {collectingInvoice.bill_type}
-                  </p>
-                </div>
-              </div>
+      {collectingInvoice && (() => {
+        const modalTotal = Number(collectingInvoice.amount_bdt || 0);
+        const modalPaid = Number(collectingInvoice.paid_amount_bdt || 0);
+        const modalDue = Number(
+          collectingInvoice.due_amount_bdt !== undefined && collectingInvoice.due_amount_bdt !== null
+            ? collectingInvoice.due_amount_bdt
+            : Math.max(0, modalTotal - modalPaid)
+        );
+        const received = Number(amountPaid) || 0;
+        const remainingDue = Math.max(0, modalDue - received);
+        const changeReturn = received > modalDue ? received - modalDue : 0;
+        const isExact = received === modalDue;
+        const isPartial = received > 0 && received < modalDue;
 
-              <button
-                type="button"
-                onClick={() => setCollectingInvoice(null)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-200/50"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 space-y-4 text-xs text-slate-800">
-              {/* Patient Demographics Banner */}
-              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider block">Patient</span>
-                  <strong className="text-sm font-bold text-slate-900">{collectingInvoice.patient_name}</strong>
-                  <div className="text-[11px] text-slate-600 mt-0.5">
-                    MRN: <span className="font-mono font-semibold">{collectingInvoice.patient_mrn}</span> • 📞{" "}
-                    {collectingInvoice.patient_phone || "N/A"}
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs overflow-y-auto animate-in fade-in">
+            <div className="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-slate-200 overflow-hidden my-auto flex flex-col">
+              {/* Modal Header */}
+              <div className="p-5 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-xs">
+                    <Banknote className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="font-extrabold text-base text-slate-900">Collect Accounts Payment</h3>
+                    <p className="text-xs text-slate-500">
+                      Invoice #{collectingInvoice.invoice_number} • {collectingInvoice.bill_type}
+                    </p>
                   </div>
                 </div>
 
-                <div className="text-right">
-                  <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider block">Due Amount</span>
-                  <span className="font-mono font-black text-xl text-rose-600 tabular-nums">
-                    ৳{Number(collectingInvoice.due_amount_bdt || collectingInvoice.amount_bdt).toLocaleString()}
-                  </span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setCollectingInvoice(null)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-200/50"
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              {/* Payment Method Selector */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Select Settlement Method *
-                </label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {["Cash", "bKash / Nagad", "Card / POS", "Bank Transfer"].map((m) => (
+              {/* Modal Body */}
+              <div className="p-6 space-y-4 text-xs text-slate-800">
+                {/* Patient Demographics Banner */}
+                <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between">
+                  <div>
+                    <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider block">Patient</span>
+                    <strong className="text-sm font-bold text-slate-900">{collectingInvoice.patient_name}</strong>
+                    <div className="text-[11px] text-slate-600 mt-0.5">
+                      MRN: <span className="font-mono font-semibold">{collectingInvoice.patient_mrn}</span> • 📞{" "}
+                      {collectingInvoice.patient_phone || "N/A"}
+                    </div>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider block">Due Amount</span>
+                    <span className="font-mono font-black text-xl text-rose-600 tabular-nums">
+                      ৳{modalDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
+                    {modalPaid > 0 && (
+                      <span className="text-[10px] text-emerald-700 block font-semibold">
+                        Paid So Far: ৳{modalPaid.toLocaleString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Payment Method Selector */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
+                    Select Settlement Method *
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {["Cash", "bKash / Nagad", "Card / POS", "Bank Transfer"].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setPaymentMethod(m)}
+                        className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition ${
+                          paymentMethod === m
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {m.includes("Cash") ? (
+                          <Banknote className="w-4 h-4" />
+                        ) : m.includes("bKash") ? (
+                          <Smartphone className="w-4 h-4" />
+                        ) : m.includes("Card") ? (
+                          <CreditCard className="w-4 h-4" />
+                        ) : (
+                          <Building className="w-4 h-4" />
+                        )}
+                        <span>{m}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Amount to Collect & Quick-Fill Chips */}
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Amount Received in BDT (৳) *
+                    </label>
+                    <span className="text-[11px] text-slate-500 font-medium">Tendered by patient</span>
+                  </div>
+
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={amountPaid || ""}
+                    onChange={(e) => setAmountPaid(parseFloat(e.target.value) || 0)}
+                    placeholder="Enter amount in BDT..."
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+
+                  {/* Quick-Fill Suggestion Chips */}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mr-1">Quick Select:</span>
                     <button
-                      key={m}
                       type="button"
-                      onClick={() => setPaymentMethod(m)}
-                      className={`p-2.5 rounded-xl border text-xs font-bold flex flex-col items-center justify-center gap-1 transition ${
-                        paymentMethod === m
-                          ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                      }`}
+                      onClick={() => setAmountPaid(modalDue)}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold transition flex items-center gap-1"
                     >
-                      {m.includes("Cash") ? (
-                        <Banknote className="w-4 h-4" />
-                      ) : m.includes("bKash") ? (
-                        <Smartphone className="w-4 h-4" />
-                      ) : m.includes("Card") ? (
-                        <CreditCard className="w-4 h-4" />
-                      ) : (
-                        <Building className="w-4 h-4" />
-                      )}
-                      <span>{m}</span>
+                      Full Due (৳{modalDue.toLocaleString()})
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => setAmountPaid(Math.round(modalDue * 0.5))}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                    >
+                      50% (৳{Math.round(modalDue * 0.5).toLocaleString()})
+                    </button>
+                    {modalDue > 500 && (
+                      <button
+                        type="button"
+                        onClick={() => setAmountPaid(500)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                      >
+                        ৳500
+                      </button>
+                    )}
+                    {modalDue > 1000 && (
+                      <button
+                        type="button"
+                        onClick={() => setAmountPaid(1000)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                      >
+                        ৳1,000
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              {/* Amount to Collect */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Amount Received in BDT (৳) *
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  value={amountPaid}
-                  onChange={(e) => setAmountPaid(Number(e.target.value))}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              {/* Cashier Notes */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                  Cashier Notes / Transaction Reference (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Counter #1, Cash payment confirmed"
-                  value={cashierNotes}
-                  onChange={(e) => setCashierNotes(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-
-              {/* Error Banner */}
-              {actionError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
-                  <span>{actionError}</span>
+                {/* Real-time Reactive Settlement Calculator Card */}
+                <div className="rounded-2xl border p-3.5 bg-slate-50/70 border-slate-200 transition-all">
+                  {received <= 0 ? (
+                    <div className="flex items-center gap-2 text-rose-600 font-semibold py-1">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>Please enter an amount greater than ৳0 to record payment.</span>
+                    </div>
+                  ) : isPartial ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-700">Remaining Balance:</span>
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-xs">
+                          <span>Remaining Due After Payment: ৳{remainingDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-amber-900 bg-amber-50 p-2.5 rounded-xl border border-amber-200 leading-relaxed">
+                        ⚡ <strong>Partial Settlement:</strong> Invoice status will update to <strong>Partial</strong> and remain open for collecting the remaining ৳{remainingDue.toLocaleString()}.
+                      </p>
+                    </div>
+                  ) : isExact ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-700">Settlement Status:</span>
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono font-black text-xs">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Remaining Due: ৳0.00 — Full Settlement (PAID)</span>
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-900 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+                        ✓ <strong>Full Bill Paid:</strong> Invoice will be marked <strong>PAID</strong> in full. Official Money Receipt will be ready to print.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-slate-700">Settlement Status:</span>
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono font-black text-xs">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                          <span>Remaining Due: ৳0.00 (PAID)</span>
+                        </span>
+                      </div>
+                      {/* Prominent Change Return Alert */}
+                      <div className="p-3.5 rounded-xl bg-blue-50 border-2 border-blue-300 flex items-center justify-between">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Cash Change Return to Patient</span>
+                          <span className="text-xs text-blue-900 font-medium">Tendered ৳{received.toLocaleString()} for ৳{modalDue.toLocaleString()} bill</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="font-mono font-black text-xl text-blue-800 tabular-nums block">
+                            ৳{changeReturn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                          </span>
+                          <span className="text-[10px] font-extrabold text-blue-700 uppercase tracking-wider">Hand Return Change</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* Modal Actions */}
-            <div className="p-5 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setCollectingInvoice(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/50 rounded-xl transition"
-              >
-                Cancel
-              </button>
+                {/* Cashier Notes */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Cashier Notes / Transaction Reference (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Counter #1, Cash payment confirmed"
+                    value={cashierNotes}
+                    onChange={(e) => setCashierNotes(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
 
-              <button
-                type="button"
-                disabled={isProcessingPayment}
-                onClick={handleConfirmPayment}
-                className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-xs transition"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{isProcessingPayment ? "Processing..." : "Confirm Payment Received & Issue Receipt"}</span>
-              </button>
+                {/* Error Banner */}
+                {actionError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                    <span>{actionError}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Actions */}
+              <div className="p-5 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setCollectingInvoice(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200/50 rounded-xl transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isProcessingPayment || received <= 0}
+                  onClick={handleConfirmPayment}
+                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs flex items-center gap-2 shadow-xs transition cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{isProcessingPayment ? "Processing..." : "Confirm Payment Received & Issue Receipt"}</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* OFFICIAL MONEY RECEIPT / PROOF MODAL (PRINT & DETAILS)                    */}

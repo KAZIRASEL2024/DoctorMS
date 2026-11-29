@@ -28,6 +28,8 @@ export const Navbar: React.FC = () => {
   const dashboardHomeHref =
     currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
       ? "/dashboard/admin"
+      : currentRole === "ACCOUNTANT"
+      ? "/dashboard/accounts"
       : currentRole === "DOCTOR"
       ? "/dashboard/doctor"
       : currentRole === "NURSE"

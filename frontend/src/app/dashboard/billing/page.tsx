@@ -32,6 +32,7 @@ import {
   InvoiceReceiptModal,
   InvoiceModalData,
 } from "@/components/billing/invoice-receipt-modal";
+import { useProfilePreview } from "@/context/profile-preview-context";
 
 interface PendingUnit {
   unit_id: string;
@@ -80,6 +81,7 @@ interface InvoiceItem {
 
 export default function BillingPage() {
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Search & Filters
   const [searchTerm, setSearchTerm] = useState("");
@@ -204,12 +206,14 @@ export default function BillingPage() {
       invoiceId: string;
       payment_method: string;
       amount_paid: number;
+      amount_received?: number;
       notes?: string;
     }) =>
       apiClient(`/invoices/${payload.invoiceId}/confirm-payment`, {
         method: "PATCH",
         body: JSON.stringify({
           payment_method: payload.payment_method,
+          amount_received: payload.amount_received ?? payload.amount_paid,
           amount_paid: payload.amount_paid,
           amount_bdt: payload.amount_paid,
           notes: payload.notes,
@@ -217,9 +221,13 @@ export default function BillingPage() {
       }),
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["all-invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["analytics-summary"] });
       setSelectedInvoiceForPayment(null);
-      showToast(`Payment of ৳${amountToPay} recorded for #${data.invoice_number} via ${paymentMethod}!`);
+      showToast(`Payment of ৳${amountToPay.toLocaleString()} recorded for #${data.invoice_number} via ${paymentMethod}!`);
+      setSelectedInvoiceForBreakdown(data);
+      setReceiptModalMode("PRINT");
     },
     onError: (err: any) => {
       alert("Failed to record payment: " + (err.message || "Unknown error"));
@@ -235,7 +243,10 @@ export default function BillingPage() {
 
   const handleOpenPaymentModal = (inv: InvoiceItem) => {
     setSelectedInvoiceForPayment(inv);
-    setAmountToPay(inv.due_amount_bdt || 0);
+    const total = Number(inv.amount_bdt || 0);
+    const paid = Number(inv.paid_amount_bdt || 0);
+    const due = Number(inv.due_amount_bdt !== undefined && inv.due_amount_bdt !== null ? inv.due_amount_bdt : Math.max(0, total - paid));
+    setAmountToPay(due > 0 ? due : total);
     setPaymentMethod("Cash");
     setPaymentNotes("");
   };
@@ -410,16 +421,48 @@ export default function BillingPage() {
                       </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900 text-xs">{u.patient_name}</div>
+                      <button
+                        onClick={() =>
+                          openPatientProfile(u.patient_id ?? u.patient_mrn ?? u.patient_name, {
+                            name: u.patient_name,
+                            mrn: u.patient_mrn,
+                            phone: u.patient_phone,
+                          })
+                        }
+                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block text-xs"
+                        title="Click to view Patient Profile"
+                      >
+                        {u.patient_name}
+                      </button>
                       <div className="text-[11px] text-slate-500 font-mono">
-                        {u.patient_mrn} {u.patient_phone && `• ${u.patient_phone}`}
+                        <button
+                          onClick={() =>
+                            openPatientProfile(u.patient_id ?? u.patient_mrn ?? u.patient_name, {
+                              name: u.patient_name,
+                              mrn: u.patient_mrn,
+                              phone: u.patient_phone,
+                            })
+                          }
+                          className="hover:underline hover:text-emerald-700"
+                        >
+                          {u.patient_mrn}
+                        </button>
+                        {u.patient_phone && ` • ${u.patient_phone}`}
                       </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="text-xs text-slate-900 font-medium flex items-center gap-1.5">
+                      <button
+                        onClick={() =>
+                          openDoctorProfile(u.doctor_id ?? u.doctor_name, {
+                            name: u.doctor_name,
+                          })
+                        }
+                        className="text-xs text-slate-900 font-medium flex items-center gap-1.5 hover:text-emerald-700 hover:underline cursor-pointer text-left"
+                        title="Click to view Doctor Profile"
+                      >
                         <Stethoscope className="w-3.5 h-3.5 text-slate-400" />
                         <span>{u.doctor_name}</span>
-                      </div>
+                      </button>
                     </td>
                     <td className="py-3.5 px-4 font-mono font-semibold text-xs text-slate-900">
                       ৳{Number(u.daily_price).toLocaleString()}
@@ -552,7 +595,15 @@ export default function BillingPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredInvoices.map((inv) => {
-                  const isPaid = inv.due_amount_bdt <= 0;
+                  const totalAmt = Number(inv.amount_bdt || 0);
+                  const paidAmt = Number(inv.paid_amount_bdt || 0);
+                  const dueAmt = Number(
+                    inv.due_amount_bdt !== undefined && inv.due_amount_bdt !== null
+                      ? inv.due_amount_bdt
+                      : Math.max(0, totalAmt - paidAmt)
+                  );
+                  const isPaid = dueAmt <= 0 || inv.payment_status?.toUpperCase() === "PAID";
+                  const isPartial = !isPaid && paidAmt > 0;
                   return (
                     <tr key={inv.id} className="hover:bg-slate-50/80 transition">
                       {/* Invoice Code */}
@@ -565,9 +616,32 @@ export default function BillingPage() {
 
                       {/* Patient */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-semibold text-slate-900 text-xs">{inv.patient_name || "Patient"}</div>
+                        <button
+                          onClick={() =>
+                            openPatientProfile(inv.patient_id ?? inv.patient_mrn ?? inv.patient_name, {
+                              name: inv.patient_name,
+                              mrn: inv.patient_mrn,
+                              phone: inv.patient_phone,
+                            })
+                          }
+                          className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block text-xs"
+                          title="Click to view Patient Profile"
+                        >
+                          {inv.patient_name || "Patient"}
+                        </button>
                         <div className="text-[11px] text-slate-500 font-mono">
-                          {inv.patient_mrn || "MRN-N/A"}
+                          <button
+                            onClick={() =>
+                              openPatientProfile(inv.patient_id ?? inv.patient_mrn ?? inv.patient_name, {
+                                name: inv.patient_name,
+                                mrn: inv.patient_mrn,
+                                phone: inv.patient_phone,
+                              })
+                            }
+                            className="hover:underline hover:text-emerald-700"
+                          >
+                            {inv.patient_mrn || "MRN-N/A"}
+                          </button>
                         </div>
                       </td>
 
@@ -623,15 +697,19 @@ export default function BillingPage() {
 
                       {/* Status Pill */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                            isPaid
-                              ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                              : "bg-rose-50 text-rose-700 border border-rose-200"
-                          }`}
-                        >
-                          {isPaid ? "Paid" : "Due"}
-                        </span>
+                        {isPaid ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Paid
+                          </span>
+                        ) : isPartial ? (
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            Partial (৳{dueAmt.toLocaleString()})
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            Due
+                          </span>
+                        )}
                       </td>
 
                       {/* Actions */}
@@ -801,84 +879,207 @@ export default function BillingPage() {
       )}
 
       {/* MODAL 2: Record Payment / Confirm Bill Paid */}
-      {selectedInvoiceForPayment && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
-          <div className="bg-white rounded-2xl w-[94vw] max-w-md max-h-[88vh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-slate-200 space-y-5 my-auto flex flex-col">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
-                  ৳
+      {selectedInvoiceForPayment && (() => {
+        const modalTotal = Number(selectedInvoiceForPayment.amount_bdt || 0);
+        const modalPaid = Number(selectedInvoiceForPayment.paid_amount_bdt || 0);
+        const modalDue = Number(
+          selectedInvoiceForPayment.due_amount_bdt !== undefined && selectedInvoiceForPayment.due_amount_bdt !== null
+            ? selectedInvoiceForPayment.due_amount_bdt
+            : Math.max(0, modalTotal - modalPaid)
+        );
+        const received = Number(amountToPay) || 0;
+        const remainingDue = Math.max(0, modalDue - received);
+        const changeReturn = received > modalDue ? received - modalDue : 0;
+        const isExact = received === modalDue;
+        const isPartial = received > 0 && received < modalDue;
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in overflow-y-auto">
+            <div className="bg-white rounded-2xl w-[94vw] max-w-lg max-h-[88vh] overflow-y-auto p-4 sm:p-6 shadow-2xl border border-slate-200 space-y-4 my-auto flex flex-col">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
+                    ৳
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Record Patient Payment</h3>
+                    <p className="text-xs text-slate-500">Invoice: {selectedInvoiceForPayment.invoice_number} • {selectedInvoiceForPayment.bill_type}</p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Record Patient Payment</h3>
-                  <p className="text-xs text-slate-500">Invoice: {selectedInvoiceForPayment.invoice_number}</p>
+                <button
+                  onClick={() => setSelectedInvoiceForPayment(null)}
+                  className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Bill Summary */}
+              <div className="bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200 text-xs space-y-1.5">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-medium">Patient:</span>
+                  <span className="font-semibold text-slate-900">{selectedInvoiceForPayment.patient_name}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-medium">Service:</span>
+                  <span className="font-semibold text-slate-900">{selectedInvoiceForPayment.bill_type}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-medium">Total Billed:</span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    ৳{modalTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                {modalPaid > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span className="font-medium">Paid So Far:</span>
+                    <span className="font-mono font-bold">
+                      ৳{modalPaid.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between pt-1 border-t border-emerald-200">
+                  <span className="text-rose-600 font-bold">Outstanding Due:</span>
+                  <span className="font-mono font-bold text-rose-600 text-sm">
+                    ৳{modalDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                  </span>
                 </div>
               </div>
-              <button
-                onClick={() => setSelectedInvoiceForPayment(null)}
-                className="text-slate-400 hover:text-slate-700 p-1 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {/* Bill Summary */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Patient:</span>
-                <span className="font-semibold text-slate-900">{selectedInvoiceForPayment.patient_name}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Service:</span>
-                <span className="font-semibold text-slate-900">{selectedInvoiceForPayment.bill_type}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Total Billed:</span>
-                <span className="font-mono text-slate-800">
-                  ৳{Number(selectedInvoiceForPayment.amount_bdt).toFixed(2)}
-                </span>
-              </div>
-              <div className="flex justify-between pt-1 border-t border-slate-200">
-                <span className="text-rose-600 font-bold">Outstanding Due:</span>
-                <span className="font-mono font-bold text-rose-600 text-sm">
-                  ৳{Number(selectedInvoiceForPayment.due_amount_bdt).toFixed(2)}
-                </span>
-              </div>
-            </div>
-
-            {/* Payment Method Selector */}
-            <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-700">Select Payment Method *</label>
-              <div className="grid grid-cols-3 gap-2">
-                {(["Cash", "bKash/Nagad", "Card"] as const).map((method) => (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => setPaymentMethod(method)}
-                    className={`py-2 px-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition ${
-                      paymentMethod === method
-                        ? "bg-emerald-50 border-emerald-500 text-emerald-800 shadow-xs"
-                        : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {method === "Cash" && <Banknote className="w-4 h-4" />}
-                    {method === "bKash/Nagad" && <Smartphone className="w-4 h-4" />}
-                    {method === "Card" && <CreditCard className="w-4 h-4" />}
-                    <span>{method}</span>
-                  </button>
-                ))}
+              {/* Payment Method Selector */}
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">Select Payment Method *</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(["Cash", "bKash/Nagad", "Card"] as const).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => setPaymentMethod(method)}
+                      className={`py-2 px-3 rounded-xl border text-xs font-semibold flex flex-col items-center gap-1 transition ${
+                        paymentMethod === method
+                          ? "bg-emerald-50 border-emerald-500 text-emerald-800 shadow-xs"
+                          : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                      }`}
+                    >
+                      {method === "Cash" && <Banknote className="w-4 h-4" />}
+                      {method === "bKash/Nagad" && <Smartphone className="w-4 h-4" />}
+                      {method === "Card" && <CreditCard className="w-4 h-4" />}
+                      <span>{method}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
+              {/* Amount to Pay (Tendered) & Quick Chips */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">Amount to Pay (৳ BDT) *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-bold text-slate-700">Amount Received in BDT (৳) *</label>
+                  <span className="text-[11px] text-slate-500">Tendered by patient</span>
+                </div>
                 <input
                   type="number"
                   min={1}
-                  max={selectedInvoiceForPayment.due_amount_bdt}
-                  value={amountToPay}
+                  step="any"
+                  value={amountToPay || ""}
                   onChange={(e) => setAmountToPay(parseFloat(e.target.value) || 0)}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-600 font-mono font-bold text-slate-900"
+                  placeholder="Enter amount in BDT..."
+                  className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-600 font-mono font-bold text-slate-900"
                 />
+
+                {/* Quick-Fill Suggestion Chips */}
+                <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                  <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mr-1">Quick Select:</span>
+                  <button
+                    type="button"
+                    onClick={() => setAmountToPay(modalDue)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold transition flex items-center gap-1"
+                  >
+                    Full Due (৳{modalDue.toLocaleString()})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAmountToPay(Math.round(modalDue * 0.5))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                  >
+                    50% (৳{Math.round(modalDue * 0.5).toLocaleString()})
+                  </button>
+                  {modalDue > 500 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmountToPay(500)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                    >
+                      ৳500
+                    </button>
+                  )}
+                  {modalDue > 1000 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmountToPay(1000)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-slate-700 text-[11px] font-semibold transition"
+                    >
+                      ৳1,000
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Real-time Reactive Settlement Calculator Card */}
+              <div className="rounded-xl border p-3 bg-slate-50/70 border-slate-200 text-xs transition-all">
+                {received <= 0 ? (
+                  <div className="flex items-center gap-2 text-rose-600 font-semibold py-1">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>Please enter an amount greater than ৳0 to record payment.</span>
+                  </div>
+                ) : isPartial ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-700">Remaining Balance:</span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-mono font-black text-xs">
+                        <span>Remaining Due After Payment: ৳{remainingDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-amber-900 bg-amber-50 p-2 rounded-lg border border-amber-200">
+                      ⚡ <strong>Partial Settlement:</strong> Invoice status will update to <strong>Partial</strong> and stay open for remaining balance.
+                    </p>
+                  </div>
+                ) : isExact ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-700">Settlement Status:</span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono font-black text-xs">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Remaining Due: ৳0.00 — Full Settlement (PAID)</span>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-emerald-900 bg-emerald-50 p-2 rounded-lg border border-emerald-200">
+                      ✓ <strong>Full Bill Paid:</strong> Invoice will be marked <strong>PAID</strong> in full.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-slate-700">Settlement Status:</span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 font-mono font-black text-xs">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Remaining Due: ৳0.00 (PAID)</span>
+                      </span>
+                    </div>
+                    {/* Prominent Change Return Alert */}
+                    <div className="p-2.5 rounded-lg bg-blue-50 border-2 border-blue-300 flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-blue-700 block">Cash Change Return to Patient</span>
+                        <span className="text-[11px] text-blue-900 font-medium">Tendered ৳{received.toLocaleString()} for ৳{modalDue.toLocaleString()} bill</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="font-mono font-black text-base text-blue-800 tabular-nums block">
+                          ৳{changeReturn.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                        </span>
+                        <span className="text-[9px] font-extrabold text-blue-700 uppercase tracking-wider">Hand Return Change</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -889,40 +1090,41 @@ export default function BillingPage() {
                   type="text"
                   value={paymentNotes}
                   onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="e.g. bKash TrxID, counter reference..."
+                  placeholder="e.g. Counter #1, Cash payment confirmed"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-emerald-600"
                 />
               </div>
-            </div>
 
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setSelectedInvoiceForPayment(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={recordPaymentMutation.isPending || amountToPay <= 0}
-                onClick={() =>
-                  recordPaymentMutation.mutate({
-                    invoiceId: selectedInvoiceForPayment.id,
-                    payment_method: paymentMethod,
-                    amount_paid: amountToPay,
-                    notes: paymentNotes,
-                  })
-                }
-                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-2"
-              >
-                {recordPaymentMutation.isPending ? "Recording..." : "Confirm & Clear Bill"}
-              </button>
+              {/* Actions */}
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setSelectedInvoiceForPayment(null)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-xl transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={recordPaymentMutation.isPending || received <= 0}
+                  onClick={() =>
+                    recordPaymentMutation.mutate({
+                      invoiceId: selectedInvoiceForPayment.id,
+                      payment_method: paymentMethod,
+                      amount_paid: amountToPay,
+                      amount_received: amountToPay,
+                      notes: paymentNotes || `Collected via ${paymentMethod} at Billing Desk`,
+                    })
+                  }
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  {recordPaymentMutation.isPending ? "Recording..." : "Confirm & Clear Bill"}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Itemized Breakdown & Print Receipt Modal */}
       {selectedInvoiceForBreakdown && (

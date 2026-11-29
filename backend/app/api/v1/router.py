@@ -2,8 +2,8 @@
 from fastapi import APIRouter
 from app.api.v1.auth import router as auth_router
 from app.api.v1.clinics import router as clinics_router
-from app.api.v1.patients import router as patients_router
-from app.api.v1.doctors import router as doctors_router, admin_leaves_router
+from app.api.v1.patients import router as patients_router, get_patient_full_profile
+from app.api.v1.doctors import router as doctors_router, admin_leaves_router, get_doctor_full_profile
 from app.api.v1.appointments import router as appointments_router
 from app.api.v1.queue import router as queue_router
 from app.api.v1.emr import router as emr_router
@@ -27,6 +27,7 @@ from app.api.v1.lab_tests import (
     patient_reports_router,
     lab_orders_router,
 )
+from app.api.v1.payments import router as payments_router
 
 api_v1_router = APIRouter()
 
@@ -58,4 +59,7 @@ api_v1_router.include_router(public_lab_tests_router)
 api_v1_router.include_router(admin_lab_tests_router)
 api_v1_router.include_router(patient_reports_router)
 api_v1_router.include_router(lab_orders_router)
+api_v1_router.include_router(payments_router)
 api_v1_router.add_api_route("/patient/me/lab-reports", list_lab_reports, methods=["GET"], tags=["Lab Reports"])
+api_v1_router.add_api_route("/admin/patients/{patient_id}/full-profile", get_patient_full_profile, methods=["GET"], tags=["Admin Patient Full Profile"])
+api_v1_router.add_api_route("/admin/doctors/{doctor_id}/full-profile", get_doctor_full_profile, methods=["GET"], tags=["Admin Doctor Full Profile"])

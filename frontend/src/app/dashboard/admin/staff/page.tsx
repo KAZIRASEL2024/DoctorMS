@@ -7,6 +7,7 @@ import { formatDoctorName } from "@/lib/utils";
 import { BackButton } from "@/components/ui/back-button";
 import { DoctorLeaveApprovalCard } from "@/components/admin/doctor-leave-approval-card";
 import { CredentialsModal, UserCredentialsTarget } from "@/components/admin/credentials-modal";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   Users,
   UserPlus,
@@ -56,6 +57,7 @@ interface StaffItem {
 
 export default function AdminStaffPage() {
   const queryClient = useQueryClient();
+  const { openDoctorProfile } = useProfilePreview();
 
   // Filter tab state
   const [filterRole, setFilterRole] = useState<"ALL" | "DOCTOR" | "NURSE" | "OTHER">("ALL");
@@ -360,7 +362,25 @@ export default function AdminStaffPage() {
                       <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
                         {/* Name & Contact */}
                         <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
-                          <div className="font-semibold text-slate-900">{displayName}</div>
+                          {isDoctor ? (
+                            <button
+                              onClick={() =>
+                                openDoctorProfile(s.doctor_id ?? s.user_id ?? `${s.first_name} ${s.last_name}`, {
+                                  name: displayName,
+                                  specialization: s.specialization || s.department || "General",
+                                  phone: s.phone || undefined,
+                                  email: s.email || undefined,
+                                  room_number: s.chamber_location || undefined,
+                                })
+                              }
+                              className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                              title="Click to view full Doctor Profile"
+                            >
+                              {displayName}
+                            </button>
+                          ) : (
+                            <div className="font-semibold text-slate-900">{displayName}</div>
+                          )}
                           <div className="text-xs text-slate-600 flex items-center gap-2 mt-0.5">
                             <span>{s.email}</span>
                             {s.phone && <span>• {s.phone}</span>}

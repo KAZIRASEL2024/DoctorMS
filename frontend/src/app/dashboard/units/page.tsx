@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth-context";
 import { apiClient } from "@/lib/api-client";
 import { HospitalUnit, Patient } from "@/types";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   Bed,
   Building,
@@ -29,6 +30,7 @@ import {
 export default function HospitalUnitsPage() {
   const { user, currentRole } = useAuth();
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Role Checks
   const isSuperAdmin =
@@ -667,8 +669,39 @@ export default function HospitalUnitsPage() {
             <div className="p-4 bg-rose-50/80 border border-rose-200 rounded-2xl space-y-2 text-xs">
               <div className="flex justify-between items-start">
                 <div>
-                  <div className="text-xs font-bold text-rose-950">{detailsModalUnit.patient_name}</div>
-                  <div className="text-[11px] text-slate-500 font-mono">MRN: {detailsModalUnit.patient_mrn}</div>
+                  <button
+                    onClick={() =>
+                      openPatientProfile(
+                        detailsModalUnit.current_patient_id ?? detailsModalUnit.patient_mrn ?? detailsModalUnit.patient_name,
+                        {
+                          name: detailsModalUnit.patient_name || undefined,
+                          mrn: detailsModalUnit.patient_mrn || undefined,
+                          phone: detailsModalUnit.patient_phone || undefined,
+                        }
+                      )
+                    }
+                    className="text-xs font-bold text-rose-950 hover:underline hover:text-emerald-800 cursor-pointer text-left block"
+                    title="Click to view full Patient Profile"
+                  >
+                    {detailsModalUnit.patient_name}
+                  </button>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    <button
+                      onClick={() =>
+                        openPatientProfile(
+                          detailsModalUnit.current_patient_id ?? detailsModalUnit.patient_mrn ?? detailsModalUnit.patient_name,
+                          {
+                            name: detailsModalUnit.patient_name || undefined,
+                            mrn: detailsModalUnit.patient_mrn || undefined,
+                            phone: detailsModalUnit.patient_phone || undefined,
+                          }
+                        )
+                      }
+                      className="hover:underline hover:text-emerald-800 cursor-pointer"
+                    >
+                      MRN: {detailsModalUnit.patient_mrn}
+                    </button>
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5">
                   {isSuperAdmin && (
@@ -693,7 +726,17 @@ export default function HospitalUnitsPage() {
               <div className="pt-2 border-t border-rose-200/60 grid grid-cols-2 gap-2 text-[11px]">
                 <div>
                   <span className="text-slate-500 block">Admitting Physician:</span>
-                  <span className="font-semibold text-slate-800">{detailsModalUnit.doctor_name || "Doctor"}</span>
+                  <button
+                    onClick={() =>
+                      openDoctorProfile(detailsModalUnit.current_doctor_id ?? detailsModalUnit.doctor_name, {
+                        name: detailsModalUnit.doctor_name || undefined,
+                      })
+                    }
+                    className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                    title="Click to view Doctor Profile"
+                  >
+                    {detailsModalUnit.doctor_name || "Doctor"}
+                  </button>
                 </div>
                 <div>
                   <span className="text-slate-500 block">Daily Charge:</span>

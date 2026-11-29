@@ -54,6 +54,18 @@ class AdminAppointmentBookRequest(BaseModel):
 class AppointmentStatusUpdate(BaseModel):
     status: AppointmentStatus
     cancellation_reason: Optional[str] = None
+    force: Optional[bool] = False
+
+
+class AppointmentRescheduleRequest(BaseModel):
+    new_start_time: datetime
+    new_end_time: Optional[datetime] = None
+    reason: Optional[str] = "Doctor rescheduled appointment slot"
+
+
+class AppointmentNoShowSwapRequest(BaseModel):
+    swap_with_appointment_id: Optional[uuid.UUID] = None
+    cancellation_reason: Optional[str] = "Patient No-Show"
 
 
 class QueueTokenResponse(BaseModel):

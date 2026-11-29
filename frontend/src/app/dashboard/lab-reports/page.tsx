@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   FlaskConical,
   Upload,
@@ -77,6 +78,7 @@ const COMMON_TESTS = [
 export default function LabReportsDashboardPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState("");
@@ -426,9 +428,33 @@ export default function LabReportsDashboardPage() {
 
                     {/* Patient Name & MRN */}
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">{report.patient_name}</div>
+                      <button
+                        onClick={() =>
+                          openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                            name: report.patient_name,
+                            mrn: report.patient_mrn,
+                            phone: report.patient_phone,
+                          })
+                        }
+                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                        title="Click to view Patient Profile"
+                      >
+                        {report.patient_name}
+                      </button>
                       <div className="text-xs text-slate-500 font-mono flex items-center gap-2 mt-0.5">
-                        <span className="text-emerald-700 font-medium">MRN: {report.patient_mrn}</span>
+                        <button
+                          onClick={() =>
+                            openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                              name: report.patient_name,
+                              mrn: report.patient_mrn,
+                              phone: report.patient_phone,
+                            })
+                          }
+                          className="text-emerald-700 font-medium hover:underline cursor-pointer"
+                          title="Click to view Patient Profile"
+                        >
+                          MRN: {report.patient_mrn}
+                        </button>
                         {report.patient_phone && <span>• {report.patient_phone}</span>}
                       </div>
                     </td>

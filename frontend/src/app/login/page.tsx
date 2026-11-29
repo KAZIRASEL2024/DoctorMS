@@ -29,6 +29,7 @@ interface RoleOption {
 
 const DEMO_ROLES: RoleOption[] = [
   { label: "Admin", email: "admin@metrohealth.com", pass: "AdminPass123!" },
+  { label: "Accounts", email: "accounts@metrohealth.com", pass: "Pass@1234" },
   { label: "Doctor", email: "dr.smith@metrohealth.com", pass: "DoctorPass123!" },
   { label: "Nurse", email: "farzana.nurse@metrohealth.com", pass: "NursePass123!" },
   { label: "Lab Assistant", email: "lab@metrohealth.com", pass: "LabPass123!" },
@@ -227,6 +228,11 @@ function LoginFormContent() {
         router.push("/patient/dashboard");
       } else if (data.user.system_role === "SUPER_ADMIN") {
         router.push("/dashboard/admin");
+      } else if (
+        data.user.system_role === "ACCOUNTANT" ||
+        data.user.clinic_memberships?.[0]?.role === "ACCOUNTANT"
+      ) {
+        router.push("/dashboard/accounts");
       } else if (
         data.user.system_role === "NURSE" ||
         data.user.clinic_memberships?.[0]?.role === "NURSE"

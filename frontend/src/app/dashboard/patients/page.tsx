@@ -32,9 +32,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
 
 export default function PatientsListPage() {
   const queryClient = useQueryClient();
+  const { openPatientProfile } = useProfilePreview();
   const [search, setSearch] = useState("");
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [showAddLabModal, setShowAddLabModal] = useState(false);
@@ -201,11 +203,41 @@ export default function PatientsListPage() {
                 const labCount = p.lab_reports_count || 0;
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/80">
-                    <td className="py-3.5 px-4 tabular-nums font-bold text-emerald-700 text-xs sticky left-0 bg-white z-10 shadow-xs">{p.mrn}</td>
+                    <td className="py-3.5 px-4 tabular-nums font-bold text-emerald-700 text-xs sticky left-0 bg-white z-10 shadow-xs">
+                      <button
+                        onClick={() =>
+                          openPatientProfile(p.id, {
+                            name: `${p.first_name} ${p.last_name}`.trim(),
+                            mrn: p.mrn,
+                            phone: p.phone,
+                            email: p.email,
+                            gender: p.gender,
+                            blood_group: p.blood_group,
+                          })
+                        }
+                        className="hover:underline text-left cursor-pointer"
+                        title="Click to view Patient Profile"
+                      >
+                        {p.mrn}
+                      </button>
+                    </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">
+                      <button
+                        onClick={() =>
+                          openPatientProfile(p.id, {
+                            name: `${p.first_name} ${p.last_name}`.trim(),
+                            mrn: p.mrn,
+                            phone: p.phone,
+                            email: p.email,
+                            gender: p.gender,
+                            blood_group: p.blood_group,
+                          })
+                        }
+                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                        title="Click to view Patient Profile"
+                      >
                         {p.first_name} {p.last_name}
-                      </div>
+                      </button>
                       <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
                         <Mail className="w-3 h-3 text-slate-500 shrink-0" />
                         <span className="truncate">{p.email || "No login email"}</span>

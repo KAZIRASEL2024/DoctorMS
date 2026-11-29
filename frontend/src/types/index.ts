@@ -5,6 +5,7 @@ export type SystemRole =
   | 'NURSE'
   | 'RECEPTIONIST'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | 'PATIENT'
   | string;
@@ -15,6 +16,7 @@ export type ClinicRole =
   | 'RECEPTIONIST'
   | 'NURSE'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | string;
 
@@ -25,6 +27,7 @@ export type UserRole =
   | 'NURSE'
   | 'RECEPTIONIST'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | 'PATIENT'
   | 'CLINIC_ADMIN'

@@ -58,6 +58,8 @@ export const Sidebar: React.FC = () => {
   const dashboardHomeHref =
     currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
       ? "/dashboard/admin"
+      : currentRole === "ACCOUNTANT"
+      ? "/dashboard/accounts"
       : currentRole === "DOCTOR"
       ? "/dashboard/doctor"
       : currentRole === "NURSE"
@@ -121,6 +123,15 @@ export const Sidebar: React.FC = () => {
       { label: "My Patient Bookings", href: "/dashboard/nurse", icon: Calendar },
       { label: "Nurse Profile & DP", href: "/dashboard/nurse/profile", icon: Users },
       { label: "Public Directory", href: "/nurses", icon: HeartPulse },
+    ];
+  } else if (currentRole === "ACCOUNTANT") {
+    navItems = [
+      { label: "Accounts Desk", href: "/dashboard/accounts", icon: Receipt },
+      { label: "All Invoices & Ledger", href: "/dashboard/billing", icon: CreditCard },
+      { label: "Lab Facilities (Tests)", href: "/lab-facilities", icon: FlaskConical },
+      { label: "Patients Directory", href: "/dashboard/patients", icon: Users },
+      { label: "Audit Trail", href: "/dashboard/admin/audit", icon: ShieldCheck },
+      { label: "Clinic Profile", href: "/dashboard/settings", icon: Building2 },
     ];
   } else if (currentRole === "LAB_ASSISTANT") {
     navItems = [

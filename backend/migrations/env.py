@@ -8,8 +8,8 @@ from alembic import context
 
 from app.core.config import settings
 from app.models.base import Base
-# Import all models to ensure registered in metadata
-from app import models
+# Explicitly import all models so target_metadata captures every table
+import app.models  # noqa: F401
 
 config = context.config
 
@@ -21,12 +21,14 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = settings.async_database_url
+    # Convert async dialect to sync for offline SQL generation if needed
+    url = settings.async_database_url.replace("+aiosqlite", "").replace("+asyncpg", "")
     context.configure(
         url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        render_as_batch=True,
     )
 
     with context.begin_transaction():
@@ -34,7 +36,11 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        render_as_batch=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

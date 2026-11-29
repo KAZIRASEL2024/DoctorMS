@@ -36,6 +36,13 @@ class Settings(BaseSettings):
         "http://localhost:8000"
     ]
 
+    # SSLCommerz Payment Gateway
+    SSLCZ_STORE_ID: str = os.getenv("SSLCZ_STORE_ID", "testbox")
+    SSLCZ_STORE_PASS: str = os.getenv("SSLCZ_STORE_PASS", "qwerty")
+    SSLCZ_IS_SANDBOX: bool = os.getenv("SSLCZ_IS_SANDBOX", "True").lower() in ("true", "1", "yes")
+    FRONTEND_URL: str = os.getenv("FRONTEND_URL", "http://localhost:3000")
+    BACKEND_URL: str = os.getenv("BACKEND_URL", "http://localhost:8000")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

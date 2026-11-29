@@ -121,7 +121,8 @@ def map_invoice_response(
     inv: Invoice,
     doc_profile_map: Optional[dict] = None,
     review_map: Optional[dict] = None,
-    booking_map: Optional[dict] = None
+    booking_map: Optional[dict] = None,
+    change_returned: float = 0.0
 ) -> InvoiceResponse:
     p_name = None
     p_mrn = None
@@ -215,6 +216,7 @@ def map_invoice_response(
         nurse_booking_id=nb_id,
         has_reviewed=has_reviewed,
         submitted_rating=submitted_rating,
+        change_returned=change_returned,
         line_items=line_items,
         items=[],
         payments=[]
@@ -515,7 +517,7 @@ async def list_pending_reception_units(
 async def confirm_unit_bill(
     payload: ConfirmUnitBillRequest,
     current_user: User = Depends(get_current_user),
-    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, SystemRole.SUPER_ADMIN])),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.ACCOUNTANT, SystemRole.ACCOUNTANT, SystemRole.SUPER_ADMIN])),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -640,23 +642,27 @@ async def confirm_unit_bill(
 @router.post("/invoices/{invoice_id}/confirm-payment", response_model=InvoiceResponse, operation_id="confirm_invoice_payment_post")
 @router.patch("/invoices/{invoice_id}/confirm-payment", response_model=InvoiceResponse, include_in_schema=False)
 @router.api_route("/invoices/{invoice_id}/pay", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
+@router.api_route("/invoices/{invoice_id}/collect", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
 @invoices_router.api_route("/{invoice_id}/confirm-payment", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
 @invoices_router.api_route("/{invoice_id}/pay", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
+@invoices_router.api_route("/{invoice_id}/collect", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
 @reception_router.api_route("/invoices/{invoice_id}/confirm-payment", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
 @reception_router.api_route("/invoices/{invoice_id}/pay", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
+@reception_router.api_route("/invoices/{invoice_id}/collect", methods=["PATCH", "POST"], response_model=InvoiceResponse, include_in_schema=False)
 async def confirm_invoice_payment(
     invoice_id: str,
     payload: ConfirmPaymentRequest,
     current_user: User = Depends(get_current_user),
-    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, SystemRole.SUPER_ADMIN])),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.ACCOUNTANT, SystemRole.ACCOUNTANT, SystemRole.SUPER_ADMIN])),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Receptionist / Super Admin confirms payment for a Due invoice:
-    - Marks payment_status = 'Paid'
-    - Sets due_amount_bdt = 0 and records full paid_amount_bdt
-    - Sets payment_method (Cash, bKash/Nagad, Card) and paid_at
-    - Creates tamper-evident PaymentTransaction
+    Accounts / Receptionist / Super Admin collects payment for an invoice:
+    - Calculates applied payment and change return
+    - If new due <= 0: marks status = PAID, payment_status = 'Paid'
+    - If new due > 0: marks status = PARTIALLY_PAID, payment_status = 'Partial'
+    - Updates dual columns: paid_amount_bdt, paid_amount, due_amount_bdt, balance_amount
+    - Records tamper-evident PaymentTransaction with applied amount and change details
     """
     try:
         inv_uuid = uuid.UUID(str(invoice_id)) if not isinstance(invoice_id, uuid.UUID) else invoice_id
@@ -680,31 +686,65 @@ async def confirm_invoice_payment(
     if not inv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found.")
 
-    if inv.payment_status == "Paid":
+    # Calculate current state
+    total_bill = float(inv.amount_bdt if inv.amount_bdt is not None else (inv.total_amount or 0.0))
+    already_paid = float(inv.paid_amount_bdt if inv.paid_amount_bdt is not None else (inv.paid_amount or 0.0))
+    current_due = round(max(0.0, total_bill - already_paid), 2)
+
+    if current_due <= 0 and inv.payment_status == "Paid":
         return map_invoice_response(inv)
 
-    amt_requested = payload.amount_paid if payload.amount_paid is not None else payload.amount_bdt
-    amt_to_pay = float(amt_requested) if (amt_requested is not None and amt_requested > 0) else float(inv.due_amount_bdt if inv.due_amount_bdt is not None else inv.balance_amount)
-    if amt_to_pay <= 0:
-        amt_to_pay = float(inv.amount_bdt if inv.amount_bdt is not None else inv.total_amount)
+    # Determine amount received from payload
+    amt_in = None
+    if payload.amount_received is not None:
+        amt_in = payload.amount_received
+    elif payload.amount_paid is not None:
+        amt_in = payload.amount_paid
+    elif payload.amount_bdt is not None:
+        amt_in = payload.amount_bdt
 
-    inv.status = InvoiceStatus.PAID
-    inv.payment_status = "Paid"
-    inv.paid_amount_bdt = float(inv.amount_bdt if inv.amount_bdt is not None else inv.total_amount)
-    inv.due_amount_bdt = 0.00
-    inv.paid_amount = float(inv.total_amount)
-    inv.balance_amount = 0.00
-    inv.payment_method = payload.payment_method
+    if amt_in is None:
+        amount_received = current_due if current_due > 0 else total_bill
+    else:
+        try:
+            amount_received = float(amt_in)
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid payment amount.")
+
+    if amount_received <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Amount received must be greater than 0.")
+
+    applied_payment = round(min(amount_received, current_due), 2)
+    change_returned = round(amount_received - current_due, 2) if amount_received > current_due else 0.00
+    new_paid = round(already_paid + applied_payment, 2)
+    new_due = round(max(0.0, total_bill - new_paid), 2)
+
+    inv.paid_amount_bdt = new_paid
+    inv.paid_amount = new_paid
+    inv.due_amount_bdt = new_due
+    inv.balance_amount = new_due
+    inv.payment_method = payload.payment_method or "Cash"
     inv.confirmed_by_receptionist_id = current_user.id
-    inv.paid_at = datetime.now(timezone.utc)
+
+    if new_due <= 0:
+        inv.status = InvoiceStatus.PAID
+        inv.payment_status = "Paid"
+        inv.paid_at = datetime.now(timezone.utc)
+    else:
+        inv.status = InvoiceStatus.PARTIALLY_PAID
+        inv.payment_status = "Partial"
 
     m_lower = (payload.payment_method or "").lower()
-    if "bkash" in m_lower or "nagad" in m_lower or "mobile" in m_lower:
+    if "bkash" in m_lower or "nagad" in m_lower or "mobile" in m_lower or "rocket" in m_lower or "upay" in m_lower:
         pm = PaymentMode.MOBILE_BANKING
     elif "card" in m_lower:
         pm = PaymentMode.CREDIT_CARD
     else:
         pm = PaymentMode.CASH
+
+    txn_notes = payload.notes or f"Paid ৳{applied_payment:,.2f} via {payload.payment_method} at Accounts Desk"
+    if change_returned > 0:
+        txn_notes += f" (Tendered: ৳{amount_received:,.2f}, Change Returned: ৳{change_returned:,.2f})"
 
     txn = PaymentTransaction(
         clinic_id=inv.clinic_id,
@@ -713,9 +753,9 @@ async def confirm_invoice_payment(
         received_by_id=current_user.id,
         transaction_reference=f"TXN-{uuid.uuid4().hex[:10].upper()}",
         payment_mode=pm,
-        amount=amt_to_pay,
+        amount=applied_payment,
         payment_date=datetime.now(timezone.utc),
-        notes=payload.notes or f"Paid via {payload.payment_method} at Reception Desk"
+        notes=txn_notes
     )
     db.add(txn)
 
@@ -728,38 +768,51 @@ async def confirm_invoice_payment(
         clinic_id=inv.clinic_id,
         user=current_user,
         patient_id=inv.patient_id,
-        details=f"Received payment of ৳{amt_to_pay:,.2f} via {payload.payment_method} for Invoice #{inv.invoice_number} ({inv.bill_type})",
+        details=f"Received payment of ৳{applied_payment:,.2f} (Tendered: ৳{amount_received:,.2f}, Change: ৳{change_returned:,.2f}) via {payload.payment_method} for Invoice #{inv.invoice_number} ({inv.bill_type}) — Balance: ৳{new_due:,.2f}",
         payload_diff={
             "invoice_number": inv.invoice_number,
             "bill_type": inv.bill_type,
-            "amount_paid": amt_to_pay,
+            "amount_received": amount_received,
+            "amount_applied": applied_payment,
+            "change_returned": change_returned,
+            "new_paid": new_paid,
+            "new_due": new_due,
+            "payment_status": inv.payment_status,
             "payment_method": payload.payment_method
         }
     )
 
-    # Automatically update linked NurseBooking to Paid and Ready to Start
-    nb_stmt = select(NurseBooking).where(NurseBooking.invoice_id == inv.id)
-    nb_res = await db.execute(nb_stmt)
-    nurse_bookings = nb_res.scalars().all()
-    for nb in nurse_bookings:
-        nb.payment_status = "Paid"
-        if nb.duty_status == "Awaiting Payment" or not nb.duty_status:
-            nb.duty_status = "Ready to Start"
+    if new_due <= 0:
+        # Automatically update linked NurseBooking to Paid and Ready to Start
+        nb_stmt = select(NurseBooking).where(NurseBooking.invoice_id == inv.id)
+        nb_res = await db.execute(nb_stmt)
+        nurse_bookings = nb_res.scalars().all()
+        for nb in nurse_bookings:
+            nb.payment_status = "Paid"
+            if nb.duty_status == "Awaiting Payment" or not nb.duty_status:
+                nb.duty_status = "Ready to Start"
 
-    # Also handle Nurse Overtime invoice settlement
-    nb_ot_stmt = select(NurseBooking).where(NurseBooking.overtime_invoice_id == inv.id)
-    nb_ot_res = await db.execute(nb_ot_stmt)
-    ot_bookings = nb_ot_res.scalars().all()
-    for ob in ot_bookings:
-        ob.overtime_due_bdt = 0.0
+        # Also handle Nurse Overtime invoice settlement
+        nb_ot_stmt = select(NurseBooking).where(NurseBooking.overtime_invoice_id == inv.id)
+        nb_ot_res = await db.execute(nb_ot_stmt)
+        ot_bookings = nb_ot_res.scalars().all()
+        for ob in ot_bookings:
+            ob.overtime_due_bdt = 0.0
 
-    # Also automatically update linked PatientLabReport items to "Sample Collection Pending"
-    plr_stmt = select(PatientLabReport).where(PatientLabReport.invoice_id == inv.id)
-    plr_res = await db.execute(plr_stmt)
-    lab_reports = plr_res.scalars().all()
-    for lr in lab_reports:
-        if lr.status == "Pending Payment / Sample" or not lr.status:
-            lr.status = "Sample Collection Pending"
+        # Also automatically update linked PatientLabReport items to "Sample Collection Pending"
+        plr_stmt = select(PatientLabReport).where(PatientLabReport.invoice_id == inv.id)
+        plr_res = await db.execute(plr_stmt)
+        lab_reports = plr_res.scalars().all()
+        for lr in lab_reports:
+            if lr.status == "Pending Payment / Sample" or not lr.status:
+                lr.status = "Sample Collection Pending"
+    else:
+        plr_stmt = select(PatientLabReport).where(PatientLabReport.invoice_id == inv.id)
+        plr_res = await db.execute(plr_stmt)
+        lab_reports = plr_res.scalars().all()
+        for lr in lab_reports:
+            if lr.status == "Pending Payment / Sample":
+                lr.status = "Sample Collection Pending"
 
     await db.commit()
 
@@ -776,7 +829,7 @@ async def confirm_invoice_payment(
         )
     )
     fresh_inv = (await db.execute(fresh_stmt)).scalar_one()
-    return map_invoice_response(fresh_inv)
+    return map_invoice_response(fresh_inv, change_returned=change_returned)
 
 
 # ==============================================================================
@@ -845,15 +898,17 @@ async def print_invoice_html(
     due = float(inv.due_amount_bdt if inv.due_amount_bdt is not None else inv.balance_amount)
 
     is_paid = (inv.payment_status or "").upper() == "PAID" or inv.status == InvoiceStatus.PAID or due <= 0
+    is_partial = not is_paid and paid > 0 and due > 0
     primary_color = "#059669"
     if clinic.letterhead_template and isinstance(clinic.letterhead_template, dict):
         primary_color = clinic.letterhead_template.get("primary_color", "#059669")
 
-    status_stamp = (
-        f'<div style="display:inline-block; border: 2.5px solid {primary_color}; color: {primary_color}; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 6px; text-transform: uppercase;">✓ PAID IN FULL</div>'
-        if is_paid else
-        '<div style="display:inline-block; border: 2.5px solid #e11d48; color: #e11d48; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 6px; text-transform: uppercase;">⚠ PAYMENT DUE</div>'
-    )
+    if is_paid:
+        status_stamp = f'<div style="display:inline-block; border: 2.5px solid {primary_color}; color: {primary_color}; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 6px; text-transform: uppercase;">✓ PAID IN FULL</div>'
+    elif is_partial:
+        status_stamp = '<div style="display:inline-block; border: 2.5px solid #d97706; color: #d97706; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 6px; text-transform: uppercase;">⚡ PARTIALLY PAID</div>'
+    else:
+        status_stamp = '<div style="display:inline-block; border: 2.5px solid #e11d48; color: #e11d48; font-size: 15px; font-weight: 800; letter-spacing: 1.5px; padding: 6px 16px; border-radius: 6px; text-transform: uppercase;">⚠ PAYMENT DUE</div>'
 
     conf_name = f"{inv.confirmed_by.first_name} {inv.confirmed_by.last_name}".strip() if inv.confirmed_by else "Reception Billing Officer"
     line_items = build_line_items(inv, doc_prof)

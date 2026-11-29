@@ -1,7 +1,7 @@
 """Appointment Booking API Endpoints with Atomic Double-Booking Collision Prevention."""
 import uuid
 from typing import List, Optional
-from datetime import datetime, date, timezone
+from datetime import datetime, date, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,12 +17,31 @@ from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemT
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole, AuditAction
 from app.schemas.appointment import (
     AppointmentCreate, AppointmentStatusUpdate, AppointmentResponse, QueueTokenResponse,
-    AdminAppointmentBookRequest
+    AdminAppointmentBookRequest, AppointmentRescheduleRequest, AppointmentNoShowSwapRequest
 )
 from app.api.v1.patients import generate_mrn
 from app.services.queue_service import issue_queue_token
 
 router = APIRouter(prefix="/appointments", tags=["Appointments"])
+
+
+def resolve_patient_display_name(patient: Optional[Patient]) -> str:
+    """Accurately resolves registered patient full name, giving priority to user profile over fallback."""
+    if not patient:
+        return "Patient"
+    u_full = ""
+    if getattr(patient, "user", None):
+        u = patient.user
+        u_full = f"{u.first_name or ''} {u.last_name or ''}".strip()
+    pat_full = f"{patient.first_name or ''} {patient.last_name or ''}".strip()
+
+    if u_full and (not pat_full or "test" in pat_full.lower()):
+        return u_full
+    if pat_full and "test" not in pat_full.lower():
+        return pat_full
+    if u_full:
+        return u_full
+    return pat_full or "Patient"
 
 
 async def generate_appointment_number(db: AsyncSession, clinic_id: uuid.UUID) -> str:
@@ -47,9 +66,17 @@ async def auto_create_doctor_visit_invoice(
     appointment_id: uuid.UUID,
     doctor: Optional[DoctorProfile],
     doctor_name: Optional[str] = None
-) -> None:
-    """Auto-generates Doctor Visit Due invoice on appointment booking."""
+) -> Optional[Invoice]:
+    """Auto-generates Doctor Visit Due invoice on appointment booking with strict idempotency."""
     try:
+        # Idempotency guard: if an invoice already exists for this appointment_id, return it immediately
+        existing_res = await db.execute(
+            select(Invoice).where(Invoice.appointment_id == appointment_id).limit(1)
+        )
+        existing_inv = existing_res.scalar_one_or_none()
+        if existing_inv:
+            return existing_inv
+
         fee = float(doctor.consultation_fee if doctor and doctor.consultation_fee else 1000.0)
         month_str = datetime.now().strftime("%Y%m")
         prefix = f"INV-{month_str}-"
@@ -101,8 +128,10 @@ async def auto_create_doctor_visit_invoice(
             total_price=fee
         )
         db.add(item)
+        return inv
     except Exception as e:
         print(f"Notice: Failed to auto-create appointment invoice: {e}")
+        return None
 
 
 @router.post("", response_model=AppointmentResponse, status_code=status.HTTP_201_CREATED)
@@ -141,6 +170,20 @@ async def book_appointment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Double-booking prevented: Doctor already has an overlapping appointment in this time slot."
+        )
+
+    # 1b. Duplicate check: Patient cannot double-book identical slot for the same doctor
+    dup_stmt = select(Appointment).where(
+        Appointment.patient_id == request.patient_id,
+        Appointment.doctor_id == request.doctor_id,
+        Appointment.start_time == request.start_time,
+        Appointment.status.notin_([AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW])
+    )
+    dup_res = await db.execute(dup_stmt)
+    if dup_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate booking prevented: An appointment already exists for this patient, doctor, and time slot."
         )
 
     # Verify Patient and Doctor exist
@@ -196,22 +239,11 @@ async def book_appointment(
     await db.commit()
     await db.refresh(appointment)
 
-    # Auto-generate Doctor Visit Due invoice
+    # Auto-generate Doctor Visit Due invoice (single authoritative invoice)
     await auto_create_doctor_visit_invoice(
         db=db,
         clinic_id=effective_clinic_id,
         patient_id=patient.id,
-        appointment_id=appointment.id,
-        doctor=doctor,
-        doctor_name=None
-    )
-    await db.commit()
-
-    # Auto-generate Doctor Visit Due invoice
-    await auto_create_doctor_visit_invoice(
-        db=db,
-        clinic_id=effective_clinic_id,
-        patient_id=request.patient_id,
         appointment_id=appointment.id,
         doctor=doctor,
         doctor_name=None
@@ -259,7 +291,7 @@ async def book_appointment(
         start_time=appointment.start_time,
         end_time=appointment.end_time,
         reason_for_visit=appointment.reason_for_visit,
-        patient_name=f"{patient.first_name} {patient.last_name}",
+        patient_name=resolve_patient_display_name(patient),
         doctor_name=formatted_doc_name,
         doctor_specialty=doctor.specialization if doctor else None,
         doctor_avatar=d_avatar,
@@ -307,6 +339,20 @@ async def admin_book_appointment(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Double-booking prevented: Doctor already has an overlapping appointment in this time slot."
+        )
+
+    # 1b. Duplicate check: Patient cannot double-book identical slot for the same doctor
+    dup_stmt = select(Appointment).where(
+        Appointment.patient_id == request.patient_id,
+        Appointment.doctor_id == request.doctor_id,
+        Appointment.start_time == request.start_time,
+        Appointment.status.notin_([AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW])
+    )
+    dup_res = await db.execute(dup_stmt)
+    if dup_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate booking prevented: An appointment already exists for this patient, doctor, and time slot."
         )
 
     # 2. Verify Doctor exists
@@ -484,22 +530,11 @@ async def admin_book_appointment(
     await db.commit()
     await db.refresh(appointment)
 
-    # Auto-generate Doctor Visit Due invoice
+    # Auto-generate Doctor Visit Due invoice (single authoritative invoice)
     await auto_create_doctor_visit_invoice(
         db=db,
         clinic_id=effective_clinic_id,
         patient_id=patient.id,
-        appointment_id=appointment.id,
-        doctor=doctor,
-        doctor_name=None
-    )
-    await db.commit()
-
-    # Auto-generate Doctor Visit Due invoice
-    await auto_create_doctor_visit_invoice(
-        db=db,
-        clinic_id=effective_clinic_id,
-        patient_id=request.patient_id,
         appointment_id=appointment.id,
         doctor=doctor,
         doctor_name=None
@@ -546,7 +581,7 @@ async def admin_book_appointment(
         start_time=appointment.start_time,
         end_time=appointment.end_time,
         reason_for_visit=appointment.reason_for_visit,
-        patient_name=f"{patient.first_name} {patient.last_name}".strip(),
+        patient_name=resolve_patient_display_name(patient),
         patient_mrn=patient.mrn,
         patient_phone=patient.phone,
         patient_gender=patient.gender.value if hasattr(patient.gender, "value") else str(patient.gender),
@@ -656,15 +691,10 @@ async def list_appointments(
         if a.patient and a.patient.gender:
             p_gender = a.patient.gender.value if hasattr(a.patient.gender, "value") else str(a.patient.gender)
 
-        p_name = None
-        p_phone = None
-        if a.patient:
-            full = f"{a.patient.first_name or ''} {a.patient.last_name or ''}".strip()
-            if not full and getattr(a.patient, "user", None):
-                u = a.patient.user
-                full = f"{u.first_name or ''} {u.last_name or ''}".strip()
-            p_name = full or "Patient"
-            p_phone = a.patient.phone or (a.patient.user.phone if getattr(a.patient, "user", None) else None)
+        p_name = resolve_patient_display_name(a.patient)
+        p_phone = a.patient.phone if a.patient else None
+        if not p_phone and a.patient and getattr(a.patient, "user", None):
+            p_phone = a.patient.user.phone
 
         results.append(
             AppointmentResponse(
@@ -723,24 +753,35 @@ async def update_appointment_status(
     if not appointment:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
 
+    # Strict slot lock guard: cannot transition to IN_CONSULTATION before scheduled slot
+    if update.status == AppointmentStatus.IN_CONSULTATION and not getattr(update, "force", False) and appointment.start_time:
+        now_utc = datetime.now(timezone.utc)
+        appt_time = appointment.start_time
+        if appt_time.tzinfo is None:
+            appt_time = appt_time.replace(tzinfo=timezone.utc)
+        if appt_time > now_utc + timedelta(minutes=5):
+            slot_str = appt_time.strftime("%b %d, %Y • %I:%M %p")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Slot is locked until scheduled appointment time ({slot_str}). Please use 'Manage Slot / Swap' to reschedule if seeing the patient now."
+            )
+
     appointment.status = update.status
     if update.cancellation_reason:
         appointment.cancellation_reason = update.cancellation_reason
 
-    # If checking in, issue Queue Token
-    if update.status == AppointmentStatus.CHECKED_IN and not appointment.queue_token:
-        await issue_queue_token(db, appointment.clinic_id, appointment.id)
+    # If checking in, issue Queue Token or activate existing
+    if update.status == AppointmentStatus.CHECKED_IN:
+        if not appointment.queue_token:
+            await issue_queue_token(db, appointment.clinic_id, appointment.id)
+        else:
+            appointment.queue_token.status = QueueStatus.WAITING
+            appointment.queue_token.check_in_time = datetime.now(timezone.utc)
 
     await db.commit()
     await db.refresh(appointment)
 
-    p_name = None
-    if appointment.patient:
-        full = f"{appointment.patient.first_name or ''} {appointment.patient.last_name or ''}".strip()
-        if not full and getattr(appointment.patient, "user", None):
-            u = appointment.patient.user
-            full = f"{u.first_name or ''} {u.last_name or ''}".strip()
-        p_name = full or "Patient"
+    p_name = resolve_patient_display_name(appointment.patient)
 
     d_name = None
     d_specialty = None
@@ -780,3 +821,199 @@ async def update_appointment_status(
         queue_token=QueueTokenResponse.model_validate(appointment.queue_token) if appointment.queue_token else None,
         created_at=appointment.created_at
     )
+
+
+@router.post("/{appointment_id}/reschedule", response_model=AppointmentResponse)
+async def reschedule_appointment(
+    appointment_id: uuid.UUID,
+    request: AppointmentRescheduleRequest,
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Reschedules appointment start and end time.
+    Doctor can shift appointment to current time (unlocking it immediately) or pick a new slot.
+    """
+    stmt = (
+        select(Appointment)
+        .where(Appointment.id == appointment_id)
+        .options(
+            selectinload(Appointment.patient).selectinload(Patient.user),
+            selectinload(Appointment.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user),
+            selectinload(Appointment.queue_token)
+        )
+    )
+    res = await db.execute(stmt)
+    appointment = res.scalar_one_or_none()
+    if not appointment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found")
+
+    old_start = appointment.start_time
+    duration = (appointment.end_time - appointment.start_time) if (appointment.end_time and appointment.start_time) else timedelta(minutes=20)
+    new_start = request.new_start_time
+    new_end = request.new_end_time or (new_start + duration)
+
+    if new_start >= new_end:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New start time must be before end time")
+
+    appointment.start_time = new_start
+    appointment.end_time = new_end
+    if appointment.queue_token:
+        appointment.queue_token.estimated_call_time = new_start
+
+    # If appointment was cancelled, restore to SCHEDULED
+    if appointment.status == AppointmentStatus.CANCELLED:
+        appointment.status = AppointmentStatus.SCHEDULED
+        appointment.cancellation_reason = None
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.UPDATE,
+        resource_type="Appointment",
+        resource_id=str(appointment.id),
+        clinic_id=appointment.clinic_id,
+        user_id=current_user.id,
+        patient_id=appointment.patient_id,
+        details=f"Rescheduled slot from {old_start} to {new_start}. Reason: {request.reason}"
+    )
+
+    await db.commit()
+    await db.refresh(appointment)
+
+    p_name = resolve_patient_display_name(appointment.patient)
+    d_name = None
+    d_specialty = None
+    d_avatar = None
+    d_chamber = None
+    if appointment.doctor:
+        d_specialty = appointment.doctor.specialization
+        d_chamber = appointment.doctor.chamber_location or "Room 101, Main Building"
+        d_avatar = appointment.doctor.avatar_url
+        if appointment.doctor.staff and appointment.doctor.staff.user:
+            u = appointment.doctor.staff.user
+            full = f"{u.first_name} {u.last_name}".strip()
+            d_name = full if full.lower().startswith(("dr.", "dr ", "prof.", "prof ")) else f"Dr. {full}"
+            if not d_avatar:
+                d_avatar = u.avatar_url
+        else:
+            d_name = f"Dr. ({appointment.doctor.specialization})"
+
+    return AppointmentResponse(
+        id=appointment.id,
+        clinic_id=appointment.clinic_id,
+        patient_id=appointment.patient_id,
+        doctor_id=appointment.doctor_id,
+        appointment_number=appointment.appointment_number,
+        appointment_type=appointment.appointment_type,
+        status=appointment.status,
+        start_time=appointment.start_time,
+        end_time=appointment.end_time,
+        reason_for_visit=appointment.reason_for_visit,
+        patient_name=p_name,
+        doctor_name=d_name,
+        doctor_specialty=d_specialty,
+        doctor_avatar=d_avatar,
+        chamber_location=d_chamber,
+        serial_number=appointment.serial_number,
+        serial_code=f"Serial #{appointment.serial_number:02d}" if appointment.serial_number else None,
+        queue_token=QueueTokenResponse.model_validate(appointment.queue_token) if appointment.queue_token else None,
+        created_at=appointment.created_at
+    )
+
+
+@router.post("/{appointment_id}/no-show-swap")
+async def no_show_and_swap_slot(
+    appointment_id: uuid.UUID,
+    request: AppointmentNoShowSwapRequest,
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Cancels absent patient as No-Show, and optionally swaps another waiting/upcoming
+    patient into this exact slot so they unlock immediately.
+    """
+    stmt = (
+        select(Appointment)
+        .where(Appointment.id == appointment_id)
+        .options(
+            selectinload(Appointment.patient).selectinload(Patient.user),
+            selectinload(Appointment.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user),
+            selectinload(Appointment.queue_token)
+        )
+    )
+    res = await db.execute(stmt)
+    curr_appt = res.scalar_one_or_none()
+    if not curr_appt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Current appointment not found")
+
+    slot_start = curr_appt.start_time
+    slot_end = curr_appt.end_time
+    curr_appt.status = AppointmentStatus.CANCELLED
+    curr_appt.cancellation_reason = request.cancellation_reason or "Patient No-Show"
+    if curr_appt.queue_token:
+        curr_appt.queue_token.status = QueueStatus.CANCELLED
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.UPDATE,
+        resource_type="Appointment",
+        resource_id=str(curr_appt.id),
+        clinic_id=curr_appt.clinic_id,
+        user_id=current_user.id,
+        patient_id=curr_appt.patient_id,
+        details=f"Marked as No-Show ({curr_appt.cancellation_reason})"
+    )
+
+    swapped_appt = None
+    if request.swap_with_appointment_id:
+        swap_stmt = (
+            select(Appointment)
+            .where(Appointment.id == request.swap_with_appointment_id)
+            .options(
+                selectinload(Appointment.patient).selectinload(Patient.user),
+                selectinload(Appointment.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user),
+                selectinload(Appointment.queue_token)
+            )
+        )
+        swap_res = await db.execute(swap_stmt)
+        swapped_appt = swap_res.scalar_one_or_none()
+        if not swapped_appt:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Swap target appointment not found")
+
+        # Swap target into this slot
+        target_duration = (swapped_appt.end_time - swapped_appt.start_time) if (swapped_appt.end_time and swapped_appt.start_time) else timedelta(minutes=20)
+        swapped_appt.start_time = slot_start
+        swapped_appt.end_time = (slot_start + target_duration) if slot_start else slot_end
+
+        if swapped_appt.queue_token:
+            swapped_appt.queue_token.estimated_call_time = slot_start
+        if swapped_appt.status == AppointmentStatus.SCHEDULED:
+            swapped_appt.status = AppointmentStatus.CHECKED_IN
+
+        await log_audit_event(
+            db=db,
+            action=AuditAction.UPDATE,
+            resource_type="Appointment",
+            resource_id=str(swapped_appt.id),
+            clinic_id=swapped_appt.clinic_id,
+            user_id=current_user.id,
+            patient_id=swapped_appt.patient_id,
+            details=f"Swapped into slot {slot_start} replacing cancelled No-Show appointment {curr_appt.id}"
+        )
+
+    await db.commit()
+    await db.refresh(curr_appt)
+    if swapped_appt:
+        await db.refresh(swapped_appt)
+
+    swapped_name = resolve_patient_display_name(swapped_appt.patient) if swapped_appt else None
+    return {
+        "success": True,
+        "cancelled_appointment_id": str(curr_appt.id),
+        "cancellation_reason": curr_appt.cancellation_reason,
+        "swapped_appointment_id": str(swapped_appt.id) if swapped_appt else None,
+        "swapped_patient_name": swapped_name,
+        "message": f"Appointment cancelled as No-Show{f' and slot reassigned to {swapped_name}' if swapped_name else ''}."
+    }

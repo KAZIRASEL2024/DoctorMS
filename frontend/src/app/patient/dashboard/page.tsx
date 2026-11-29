@@ -298,7 +298,7 @@ export default function PatientDashboardPage() {
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Consultations</p>
-            <p className="text-2xl font-bold text-slate-900 mt-1">{appointments.length || 1}</p>
+            <p className="text-2xl font-bold text-slate-900 mt-1">{appointments?.length ?? 0}</p>
             <p className="text-xs text-emerald-600 mt-0.5">Continuous Care</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/60">

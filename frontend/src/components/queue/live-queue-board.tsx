@@ -16,9 +16,11 @@ import {
   Tv,
 } from "lucide-react";
 import Link from "next/link";
+import { useProfilePreview } from "@/context/profile-preview-context";
 
 export const LiveQueueBoard: React.FC = () => {
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>("");
 
   // 1. Fetch Doctors for filter
@@ -180,11 +182,31 @@ export const LiveQueueBoard: React.FC = () => {
                     <td className="py-3.5 px-4 font-mono font-bold text-emerald-700 text-base sticky left-0 bg-white z-10 shadow-xs">
                       {item.token_code}
                     </td>
-                    <td className="py-3.5 px-4 font-semibold text-slate-800">
-                      {item.patient_name}
+                    <td className="py-3.5 px-4">
+                      <button
+                        onClick={() =>
+                          openPatientProfile(item.patient_name, {
+                            name: item.patient_name,
+                          })
+                        }
+                        className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                        title="Click to view Patient Profile"
+                      >
+                        {item.patient_name}
+                      </button>
                     </td>
                     <td className="py-3.5 px-4 text-xs font-medium text-slate-600">
-                      {item.doctor_name}
+                      <button
+                        onClick={() =>
+                          openDoctorProfile(item.doctor_name, {
+                            name: item.doctor_name,
+                          })
+                        }
+                        className="hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                        title="Click to view Doctor Profile"
+                      >
+                        {item.doctor_name}
+                      </button>
                     </td>
                     <td className="py-3.5 px-4">{getWaitBadge(item.wait_time_minutes)}</td>
                     <td className="py-3.5 px-4">{getStatusBadge(item.status)}</td>

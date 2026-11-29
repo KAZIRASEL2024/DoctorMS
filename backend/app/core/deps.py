@@ -61,6 +61,32 @@ async def get_current_user(
     return user
 
 
+async def get_optional_current_user(
+    token: Optional[str] = Depends(oauth2_scheme),
+    token_query: Optional[str] = Query(None, alias="token"),
+    db: AsyncSession = Depends(get_db)
+) -> Optional[User]:
+    """Gracefully validates the Bearer token if present, returns None if missing or invalid without throwing 401."""
+    effective_token = token or token_query
+    if not effective_token:
+        return None
+    try:
+        payload = decode_token(effective_token)
+        user_id_str: str = payload.get("sub")
+        if not user_id_str:
+            return None
+        user_id = uuid.UUID(user_id_str)
+        stmt = (
+            select(User)
+            .where(User.id == user_id, User.is_active == True)
+            .options(selectinload(User.clinic_memberships))
+        )
+        res = await db.execute(stmt)
+        return res.scalar_one_or_none()
+    except Exception:
+        return None
+
+
 class TenantContext:
     """Encapsulates the active tenant (clinic) and staff membership of the request."""
     def __init__(

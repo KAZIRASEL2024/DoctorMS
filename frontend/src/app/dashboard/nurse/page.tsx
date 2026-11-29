@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock3,
-  DollarSign,
   ShieldCheck,
   Award,
   Sparkles,

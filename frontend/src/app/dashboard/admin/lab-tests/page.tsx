@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   FlaskConical,
   PlusCircle,
@@ -107,6 +108,7 @@ const SAMPLE_TYPE_PRESETS = [
 
 export default function AdminLabTestsPage() {
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Active Segmented Tab
   const [activeTab, setActiveTab] = useState<"CATALOG" | "ORDERS">("CATALOG");
@@ -897,16 +899,32 @@ export default function AdminLabTestsPage() {
 
                           {/* Patient Details with clickable link to EMR */}
                           <td className="py-3.5 px-4">
-                            <Link
-                              href={`/dashboard/patients?search=${encodeURIComponent(report.patient_mrn || report.patient_name)}`}
-                              className="font-bold text-slate-900 hover:text-emerald-600 transition flex items-center gap-1 group"
-                              title="Open Patient EMR"
+                            <button
+                              onClick={() =>
+                                openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                                  name: report.patient_name,
+                                  mrn: report.patient_mrn,
+                                  phone: report.patient_phone,
+                                })
+                              }
+                              className="font-bold text-slate-900 hover:text-emerald-600 transition flex items-center gap-1 group text-left cursor-pointer"
+                              title="Open Patient Profile"
                             >
                               <span>{report.patient_name}</span>
-                              <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-emerald-600 transition" />
-                            </Link>
+                            </button>
                             <div className="text-xs text-slate-500 font-mono flex items-center gap-1.5 mt-0.5">
-                              <span className="text-emerald-700 font-medium">MRN: {report.patient_mrn || "N/A"}</span>
+                              <button
+                                onClick={() =>
+                                  openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                                    name: report.patient_name,
+                                    mrn: report.patient_mrn,
+                                    phone: report.patient_phone,
+                                  })
+                                }
+                                className="text-emerald-700 font-medium hover:underline cursor-pointer"
+                              >
+                                MRN: {report.patient_mrn || "N/A"}
+                              </button>
                               {report.patient_phone && <span>• {report.patient_phone}</span>}
                             </div>
                           </td>
@@ -921,7 +939,17 @@ export default function AdminLabTestsPage() {
 
                           {/* Ordered By Doctor */}
                           <td className="py-3.5 px-4 text-xs text-slate-600">
-                            <div className="font-medium text-slate-800">{report.ordered_by_doctor || "Physician"}</div>
+                            <button
+                              onClick={() =>
+                                openDoctorProfile(report.ordered_by_doctor || "", {
+                                  name: report.ordered_by_doctor,
+                                })
+                              }
+                              className="font-medium text-slate-800 hover:text-emerald-600 hover:underline text-left cursor-pointer"
+                              title="Open Doctor Profile"
+                            >
+                              {report.ordered_by_doctor || "Physician"}
+                            </button>
                           </td>
 
                           {/* Fee & Billing Link */}

@@ -167,6 +167,32 @@ async def ensure_runtime_migrations():
                 except Exception as e:
                     print(f"[DB Startup Migration] Note backfilling lab_tests.room_number: {e}")
 
+            # 7. Deduplicate identical Due consultation invoices for the same appointment_id
+            if "invoices" in tables:
+                try:
+                    connection.execute(text("""
+                        DELETE FROM invoice_items WHERE invoice_id IN (
+                            SELECT i1.id FROM invoices i1
+                            JOIN invoices i2 ON i1.appointment_id = i2.appointment_id
+                            WHERE i1.appointment_id IS NOT NULL
+                              AND i1.id > i2.id
+                              AND i1.payment_status = 'Due'
+                              AND i2.payment_status = 'Due'
+                        )
+                    """))
+                    connection.execute(text("""
+                        DELETE FROM invoices WHERE id IN (
+                            SELECT i1.id FROM invoices i1
+                            JOIN invoices i2 ON i1.appointment_id = i2.appointment_id
+                            WHERE i1.appointment_id IS NOT NULL
+                              AND i1.id > i2.id
+                              AND i1.payment_status = 'Due'
+                              AND i2.payment_status = 'Due'
+                        )
+                    """))
+                except Exception as e:
+                    print(f"[DB Startup Check] Note deduplicating invoices: {e}")
+
         await conn.run_sync(sync_check)
 
 
