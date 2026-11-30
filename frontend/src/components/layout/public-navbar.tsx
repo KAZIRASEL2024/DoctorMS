@@ -101,25 +101,25 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
           <nav className="hidden md:flex items-center gap-6 lg:gap-8 text-sm font-medium text-slate-600">
             <Link
               href="/specialties"
-              className={`hover:text-emerald-600 transition ${pathname === "/specialties" ? "text-emerald-600 font-bold" : ""}`}
+              className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${pathname === "/specialties" ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""}`}
             >
               Specialties
             </Link>
             <Link
               href="/nurses"
-              className={`hover:text-emerald-600 transition ${pathname === "/nurses" ? "text-emerald-600 font-bold" : ""}`}
+              className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${pathname === "/nurses" ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""}`}
             >
               Nurses
             </Link>
             <Link
               href="/lab-facilities"
-              className={`hover:text-emerald-600 transition ${pathname === "/lab-facilities" ? "text-emerald-600 font-bold" : ""}`}
+              className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${pathname === "/lab-facilities" ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""}`}
             >
               Lab Facilities
             </Link>
             <Link
               href="/queue/display"
-              className="hover:text-emerald-600 transition flex items-center gap-1.5"
+              className="px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] flex items-center gap-1.5"
             >
               <span>Live Queue TV</span>
               <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-100 text-emerald-700 font-bold border border-emerald-200">
@@ -134,7 +134,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               <>
                 <Link
                   href={dashboardHref}
-                  className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                  className="btn-brand-primary px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
                 >
                   <span>Go to Dashboard</span>
                   <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -142,7 +142,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <button
                   type="button"
                   onClick={logout}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 rounded-xl transition border border-rose-200"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 hover:border-rose-300 rounded-xl transition-all duration-150 active:scale-[0.99] cursor-pointer border border-rose-200"
                   title="Sign out of current session"
                 >
                   <LogOut className="w-3.5 h-3.5" />
@@ -154,13 +154,13 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 {/* Desktop Action CTAs */}
                 <Link
                   href="/login"
-                  className="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-700 hover:text-emerald-600 hover:bg-slate-50 rounded-xl transition"
+                  className="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-700 hover:text-[var(--brand-primary)] hover:bg-[var(--brand-soft-tint)] border border-transparent hover:border-[var(--brand-primary)]/40 rounded-xl transition-all duration-150 cursor-pointer"
                 >
                   Sign In
                 </Link>
                 <Link
                   href="/register"
-                  className="px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
+                  className="btn-brand-primary px-3.5 sm:px-5 py-2 sm:py-2.5 bg-emerald-600 text-white font-semibold rounded-xl text-xs sm:text-sm shadow-sm shadow-emerald-600/20 hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer flex items-center gap-1.5 min-h-[40px] whitespace-nowrap"
                 >
                   <span>Patient Portal</span>
                   <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -232,9 +232,9 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <Link
                   href="/specialties"
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition min-h-[44px] ${pathname === "/specialties"
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                    : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-150 ease-out min-h-[44px] ${pathname === "/specialties"
+                    ? "bg-[var(--brand-soft-tint)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/40"
+                    : "text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] hover:border-l-4 hover:border-[var(--brand-primary)]"
                     }`}
                 >
                   <Activity className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -244,9 +244,9 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <Link
                   href="/nurses"
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition min-h-[44px] ${pathname === "/nurses"
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                    : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-150 ease-out min-h-[44px] ${pathname === "/nurses"
+                    ? "bg-[var(--brand-soft-tint)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/40"
+                    : "text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] hover:border-l-4 hover:border-[var(--brand-primary)]"
                     }`}
                 >
                   <Users className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -256,9 +256,9 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <Link
                   href="/lab-facilities"
                   onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold transition min-h-[44px] ${pathname === "/lab-facilities"
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                    : "text-slate-700 hover:bg-slate-50 hover:text-slate-900"
+                  className={`flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold cursor-pointer transition-all duration-150 ease-out min-h-[44px] ${pathname === "/lab-facilities"
+                    ? "bg-[var(--brand-soft-tint)] text-[var(--brand-primary)] border border-[var(--brand-primary)]/40"
+                    : "text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] hover:border-l-4 hover:border-[var(--brand-primary)]"
                     }`}
                 >
                   <FlaskConical className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -268,7 +268,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 <Link
                   href="/queue/display"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition min-h-[44px]"
+                  className="flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] hover:border-l-4 hover:border-[var(--brand-primary)] cursor-pointer transition-all duration-150 ease-out min-h-[44px]"
                 >
                   <div className="flex items-center gap-3">
                     <Tv className="w-4 h-4 text-emerald-600 shrink-0" />

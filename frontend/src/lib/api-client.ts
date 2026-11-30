@@ -1,16 +1,26 @@
 /**
  * Centralized API Client with JWT Auth & Multi-Tenant X-Clinic-ID header injection.
- * Uses Next.js proxy rewrite (/api/v1) for robust same-origin access across LAN IPs and domains.
+ * Resolves LAN / localhost backend URL dynamically when NEXT_PUBLIC_API_URL is unset,
+ * and enforces a 10s request timeout so unreachable servers never hang UI spinners.
  */
-export const getBaseUrl = () => {
-  if (typeof window !== "undefined") {
-    return "/api/v1";
+export const getBaseUrl = (): string => {
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL;
   }
-  return process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api/v1";
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname || "localhost";
+    return `http://${host}:8000/api/v1`;
+  }
+  return process.env.BACKEND_INTERNAL_URL
+    ? `${process.env.BACKEND_INTERNAL_URL.replace(/\/$/, "")}/api/v1`
+    : "http://127.0.0.1:8000/api/v1";
 };
+
+export const API_BASE_URL = getBaseUrl();
 
 interface FetchOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
+  timeout?: number;
 }
 
 let isRedirectingToLogin = false;
@@ -54,10 +64,16 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     : null;
   const activeClinicId = typeof window !== "undefined" ? localStorage.getItem("active_clinic_id") : null;
 
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(options.headers as Record<string, string>),
   };
+  if (isFormData) {
+    delete headers["Content-Type"];
+    delete headers["content-type"];
+  }
 
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
@@ -67,10 +83,27 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     headers["X-Clinic-ID"] = activeClinicId;
   }
 
-  const response = await fetch(url, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const timeoutMs = options.timeout ?? 10000;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === "AbortError" || err instanceof TypeError) {
+      throw new Error(
+        "Cannot reach backend server on port 8000. Please ensure FastAPI (uvicorn) is running."
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (response.status === 401 && typeof window !== "undefined") {
     const isPublic = isPublicRoute(url);
@@ -120,8 +153,9 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
 
   if (!response.ok) {
     let errorMessage = `Request failed with status ${response.status}`;
+    let errorData: any = null;
     try {
-      const errorData = await response.json();
+      errorData = await response.json();
       if (typeof errorData.detail === "string") {
         errorMessage = errorData.detail;
       } else if (Array.isArray(errorData.detail)) {
@@ -139,7 +173,10 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
         if (text) errorMessage = text.slice(0, 200);
       } catch { }
     }
-    throw new Error(errorMessage);
+    const apiError: any = new Error(errorMessage);
+    apiError.status = response.status;
+    apiError.response = { status: response.status, data: errorData };
+    throw apiError;
   }
 
   return response.json();

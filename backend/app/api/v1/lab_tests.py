@@ -15,7 +15,7 @@ from app.models.user import User, SystemRole, ClinicRole, AuditAction
 from app.models.tenant import Clinic
 from app.models.patient import Patient
 from app.models.emr import LabTest, PatientLabReport
-from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemType
+from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemType, PaymentTransaction, PaymentMode
 from app.core.deps import get_current_user, log_audit_event
 
 public_router = APIRouter(prefix="/public/lab-tests", tags=["Public Lab Facilities & Tests"])
@@ -75,6 +75,10 @@ class LabBulkOrderRequest(BaseModel):
     patient_mrn: Optional[str] = Field(default=None, description="Known MRN")
     ordered_by: Optional[str] = Field(default=None, description="Doctor or ordering staff")
     notes: Optional[str] = Field(default=None, description="Optional clinical or cashier notes")
+    payment_method: Optional[str] = Field(default=None, description="e.g. bKash, Nagad, SSLCommerz Online, Card / POS")
+    transaction_ref: Optional[str] = Field(default=None, description="Verified gateway transaction reference")
+    payment_status: Optional[str] = Field(default=None, description="Optional Paid or Due override")
+    paid_amount: Optional[float] = Field(default=None, description="Amount paid upfront in BDT")
 
 
 class AssignLabTestRequest(BaseModel):
@@ -882,20 +886,33 @@ async def create_bulk_lab_order(
     total_bdt = sum(float(t.price_bdt if t.price_bdt is not None else 0.0) for t in tests)
     today = datetime.date.today()
 
-    # Generate sequential invoice number: INV-LAB-YYYYMM-XXXX
+    # Generate collision-safe sequential invoice number: INV-LAB-YYYYMM-XXXX
     inv_count_res = await db.execute(select(func.count(Invoice.id)))
     inv_num = (inv_count_res.scalar() or 0) + 1
     invoice_number = f"INV-LAB-{today.strftime('%Y%m')}-{inv_num:04d}"
+    while (await db.execute(select(Invoice.id).where(Invoice.invoice_number == invoice_number))).scalar_one_or_none():
+        inv_num += 1
+        invoice_number = f"INV-LAB-{today.strftime('%Y%m')}-{inv_num:04d}"
 
     test_codes_summary = ", ".join(t.test_code for t in tests)
     test_names_summary = ", ".join(t.test_name for t in tests)
+
+    clean_pay_method = (payload.payment_method or "").strip() or None
+    clean_tx_ref = (payload.transaction_ref or "").strip() or None
+    is_prepaid = bool(
+        (clean_tx_ref and clean_pay_method)
+        or str(payload.payment_status or "").strip().lower() == "paid"
+    )
+    lab_paid_bdt = total_bdt if is_prepaid else 0.0
+    lab_due_bdt = 0.0 if is_prepaid else total_bdt
+    lab_pay_status = "Paid" if is_prepaid else "Due"
 
     # 4. Create Invoice
     invoice = Invoice(
         clinic_id=patient.clinic_id or (clinic.id if clinic else None),
         patient_id=patient.id,
         invoice_number=invoice_number,
-        status=InvoiceStatus.ISSUED,
+        status=InvoiceStatus.PAID if is_prepaid else InvoiceStatus.ISSUED,
         issue_date=today,
         due_date=today,
         subtotal=total_bdt,
@@ -903,18 +920,50 @@ async def create_bulk_lab_order(
         tax_rate_percent=0.0,
         tax_amount=0.0,
         total_amount=total_bdt,
-        paid_amount=0.0,
-        balance_amount=total_bdt,
+        paid_amount=lab_paid_bdt,
+        balance_amount=lab_due_bdt,
         amount_bdt=total_bdt,
-        due_amount_bdt=total_bdt,
-        paid_amount_bdt=0.0,
-        payment_status="Due",
+        due_amount_bdt=lab_due_bdt,
+        paid_amount_bdt=lab_paid_bdt,
+        payment_status=lab_pay_status,
+        payment_method=clean_pay_method if is_prepaid else None,
+        transaction_ref=clean_tx_ref if is_prepaid else None,
+        paid_at=datetime.datetime.now(datetime.timezone.utc) if is_prepaid else None,
         bill_type="Lab Diagnostic Tests",
         description=f"Lab Diagnostic Package ({len(tests)} Tests): {test_codes_summary}",
-        notes=payload.notes or f"Diagnostic Order for {patient.first_name} {patient.last_name} ({patient.mrn}). Tests: {test_names_summary}",
+        notes=payload.notes or (
+            f"Diagnostic Order settled via {clean_pay_method} (Ref: {clean_tx_ref or 'N/A'}). Tests: {test_names_summary}"
+            if is_prepaid
+            else f"Diagnostic Order for {patient.first_name} {patient.last_name} ({patient.mrn}). Tests: {test_names_summary}"
+        ),
     )
     db.add(invoice)
     await db.flush()
+
+    if is_prepaid and lab_paid_bdt > 0:
+        m_low = (clean_pay_method or "").lower()
+        pm_mode = (
+            PaymentMode.CASH
+            if "cash" in m_low
+            else (
+                PaymentMode.CREDIT_CARD
+                if ("card" in m_low or "pos" in m_low)
+                else PaymentMode.MOBILE_BANKING
+            )
+        )
+        db.add(
+            PaymentTransaction(
+                clinic_id=invoice.clinic_id,
+                invoice_id=invoice.id,
+                patient_id=patient.id,
+                received_by_id=current_user.id,
+                transaction_reference=clean_tx_ref or f"TXN-{uuid.uuid4().hex[:10].upper()}",
+                payment_mode=pm_mode,
+                amount=lab_paid_bdt,
+                payment_date=datetime.datetime.now(datetime.timezone.utc),
+                notes=f"Prepaid Diagnostic Lab Tests via {clean_pay_method}",
+            )
+        )
 
     # 5. Add line items to Invoice
     for t in tests:
@@ -952,7 +1001,7 @@ async def create_bulk_lab_order(
             test_code=t.test_code,
             fee_bdt=float(t.price_bdt),
             ordered_by_doctor=ordering_name,
-            status="Pending Payment / Sample",
+            status="Sample Collection Pending" if is_prepaid else "Pending Payment / Sample",
             invoice_id=invoice.id,
         )
         db.add(report)
@@ -969,8 +1018,12 @@ async def create_bulk_lab_order(
         resource_id=str(invoice.invoice_number),
         clinic_id=invoice.clinic_id,
         patient_id=patient.id,
-        action_title="Generated Multi-Test Lab Invoice",
-        details=f"Generated Invoice #{invoice.invoice_number} for ৳{total_bdt:,.2f} ({len(tests)} tests) for {patient.first_name} {patient.last_name} ({patient.mrn})"
+        action_title="Generated Paid Multi-Test Lab Invoice" if is_prepaid else "Generated Multi-Test Lab Invoice",
+        details=(
+            f"Generated {lab_pay_status} Invoice #{invoice.invoice_number} for ৳{total_bdt:,.2f} ({len(tests)} tests)"
+            f"{f' via {clean_pay_method} (Ref: {clean_tx_ref})' if is_prepaid else ''}"
+            f" for {patient.first_name} {patient.last_name} ({patient.mrn})"
+        )
     )
 
     # 8. Return comprehensive payload
@@ -984,9 +1037,11 @@ async def create_bulk_lab_order(
         "patient_phone": patient.phone or "",
         "patient_address": getattr(patient, "address_line", "") or "",
         "amount_bdt": total_bdt,
-        "paid_amount_bdt": 0.0,
-        "due_amount_bdt": total_bdt,
-        "payment_status": "Due",
+        "paid_amount_bdt": lab_paid_bdt,
+        "due_amount_bdt": lab_due_bdt,
+        "payment_status": lab_pay_status,
+        "payment_method": clean_pay_method,
+        "transaction_ref": clean_tx_ref,
         "bill_type": "Lab Diagnostic Tests",
         "description": invoice.description,
         "notes": invoice.notes,

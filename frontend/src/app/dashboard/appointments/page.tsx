@@ -18,17 +18,19 @@ export default function AppointmentsMasterPage() {
   const [selectedDate, setSelectedDate] = useState<string>("");
 
   const { data: appointments = [], isLoading } = useQuery({
-    queryKey: ["all-appointments", statusFilter, selectedDate],
+    queryKey: ["all-appointments", selectedDate],
     queryFn: () =>
       apiClient<Appointment[]>("/appointments", {
         params: {
-          status: statusFilter || undefined,
           date: selectedDate || undefined,
         },
       }),
   });
 
   const filteredAppointments = appointments.filter((a) => {
+    if (statusFilter && String(a.status).toUpperCase() !== statusFilter.toUpperCase()) {
+      return false;
+    }
     if (!searchTerm.trim()) return true;
     const q = searchTerm.toLowerCase();
     return (
@@ -104,88 +106,127 @@ export default function AppointmentsMasterPage() {
         </div>
         <Link
           href="/dashboard/appointments/book"
-          className="px-3.5 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-xs transition min-h-[40px] whitespace-nowrap shrink-0"
+          className="btn-brand-primary px-3.5 sm:px-4 py-2 bg-emerald-600 text-white rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-xs hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer min-h-[40px] whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" /> Book Appointment
         </Link>
       </div>
 
       {/* Filter & Live Search Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 text-xs">
-        <div className="relative flex-1 min-w-[260px] max-w-lg">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by Ref # (APT-...), Patient, Doctor, or Reason..."
-            className="w-full pl-9 pr-8 py-2 border rounded-lg bg-slate-50/50 hover:bg-white focus:bg-white border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-slate-800 text-xs font-medium transition"
-          />
-          {searchTerm && (
-            <button
-              onClick={() => setSearchTerm("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
-              title="Clear search"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm space-y-3 text-xs">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[260px] max-w-lg">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search by Appointment ID (APT-...), Patient Name/MRN, or Doctor..."
+              className="w-full pl-9 pr-8 py-2 border rounded-lg bg-slate-50/50 hover:bg-white focus:bg-white border-slate-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 text-slate-800 text-xs font-medium transition"
+            />
+            {searchTerm && (
+              <button
+                onClick={() => setSearchTerm("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded-full"
+                title="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label className="text-slate-700 font-semibold whitespace-nowrap">Date:</label>
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="p-2 border border-slate-200 rounded-lg text-slate-800 text-xs bg-white"
+              />
+            </div>
+            <span className="text-xs font-medium text-slate-600 tabular-nums">
+              Showing <strong className="text-slate-900">{filteredAppointments.length}</strong> of{" "}
+              <strong className="text-slate-900">{appointments.length}</strong> appointments
+            </span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Filter by Status</label>
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="p-2 border rounded-lg bg-white font-medium text-slate-800 text-xs"
-            >
-              <option value="">All Statuses</option>
-              <option value="SCHEDULED">Scheduled</option>
-              <option value="CHECKED_IN">Checked-In</option>
-              <option value="IN_CONSULTATION">In Consultation</option>
-              <option value="COMPLETED">Completed</option>
-              <option value="CANCELLED">Cancelled</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-slate-700 font-semibold mb-1">Target Date</label>
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="p-2 border rounded-lg text-slate-800 text-xs"
-            />
-          </div>
+        {/* Status Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          {[
+            { value: "", label: "All" },
+            { value: "SCHEDULED", label: "Scheduled" },
+            { value: "CHECKED_IN", label: "Checked-In" },
+            { value: "IN_CONSULTATION", label: "In Consultation" },
+            { value: "COMPLETED", label: "Completed" },
+            { value: "CANCELLED", label: "Cancelled" },
+          ].map((pill) => {
+            const count =
+              pill.value === ""
+                ? appointments.length
+                : appointments.filter((a) => String(a.status).toUpperCase() === pill.value).length;
+            const active = statusFilter === pill.value;
+            return (
+              <button
+                key={pill.label}
+                type="button"
+                onClick={() => setStatusFilter(pill.value)}
+                className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                  active
+                    ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-800"
+                }`}
+              >
+                {pill.label} ({count})
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Table */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
-          <div className="py-12 text-center text-sm text-slate-400">Loading appointments...</div>
+          <div className="py-12 text-center text-sm text-slate-500">Loading appointments...</div>
         ) : filteredAppointments.length === 0 ? (
-          <div className="py-12 text-center text-sm text-slate-400">
-            {searchTerm ? "No appointments matching your search query." : "No appointments found."}
+          <div className="py-12 text-center space-y-2.5">
+            <p className="text-sm font-medium text-slate-600">
+              {searchTerm || statusFilter || selectedDate
+                ? "No appointments match your active search or status filter."
+                : "No appointments found."}
+            </p>
+            {(searchTerm || statusFilter || selectedDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm("");
+                  setStatusFilter("");
+                  setSelectedDate("");
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[750px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-600 whitespace-nowrap">
-                  <th className="py-3 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Ref #</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Patient</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Doctor</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Scheduled Slot</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Reason</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-800 whitespace-nowrap">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Ref #</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Patient</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Doctor</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Scheduled Slot</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Reason</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredAppointments.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50/80">
+                  <tr key={a.id} className="interactive-row transition-colors duration-150">
                     <td className="py-3.5 px-4 tabular-nums font-bold text-emerald-700 text-xs whitespace-nowrap sticky left-0 bg-white z-10 shadow-xs">
                       <button
                         onClick={() =>
@@ -195,7 +236,7 @@ export default function AppointmentsMasterPage() {
                             phone: a.patient_phone,
                           })
                         }
-                        className="hover:underline text-left cursor-pointer text-emerald-700 hover:text-emerald-900 block"
+                        className="clickable-trigger text-left cursor-pointer text-emerald-700 block"
                         title="Click to view Patient Profile"
                       >
                         {a.appointment_number}
@@ -215,12 +256,12 @@ export default function AppointmentsMasterPage() {
                             phone: a.patient_phone,
                           })
                         }
-                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left flex flex-col items-start"
+                        className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left flex flex-col items-start"
                         title="Click to view Patient Profile"
                       >
                         <span>{a.patient_name || "Unknown Patient"}</span>
                         {a.patient_mrn && (
-                          <span className="text-[10px] font-mono font-normal text-slate-500">{a.patient_mrn}</span>
+                          <span className="text-xs font-mono font-medium text-slate-600">{a.patient_mrn}</span>
                         )}
                       </button>
                     </td>
@@ -232,7 +273,7 @@ export default function AppointmentsMasterPage() {
                             specialization: a.doctor_specialization || a.doctor_specialty,
                           })
                         }
-                        className="flex items-center gap-2 hover:text-emerald-700 hover:underline cursor-pointer text-left group"
+                        className="clickable-trigger flex items-center gap-2 cursor-pointer text-left group"
                         title="Click to view Doctor Profile"
                       >
                         {a.doctor_avatar ? (
@@ -259,7 +300,7 @@ export default function AppointmentsMasterPage() {
                         {a.status === "SCHEDULED" && (
                           <button
                             onClick={() => checkInMutation.mutate(a.id)}
-                            className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded text-xs font-semibold transition whitespace-nowrap shrink-0"
+                            className="btn-brand-secondary px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
                           >
                             Check In
                           </button>

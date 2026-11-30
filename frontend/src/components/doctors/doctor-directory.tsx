@@ -201,7 +201,7 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
             return (
               <div
                 key={doc.id}
-                className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm hover:shadow-xl hover:border-emerald-200 transition-all duration-300 flex flex-col justify-between group relative overflow-hidden"
+                className="interactive-card bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between group relative overflow-hidden"
               >
                 {/* Top Card Header */}
                 <div className="space-y-4">

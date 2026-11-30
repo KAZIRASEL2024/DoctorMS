@@ -7,6 +7,7 @@ import { apiClient } from "@/lib/api-client";
 import { HospitalUnit, Patient } from "@/types";
 import { BackButton } from "@/components/ui/back-button";
 import { useProfilePreview } from "@/context/profile-preview-context";
+import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
 import {
   Bed,
   Building,
@@ -59,6 +60,9 @@ export default function HospitalUnitsPage() {
   const [assignModalUnit, setAssignModalUnit] = useState<HospitalUnit | null>(null);
   const [selectedPatientId, setSelectedPatientId] = useState<string>("");
   const [admissionNotes, setAdmissionNotes] = useState<string>("");
+  const [collectDepositNow, setCollectDepositNow] = useState<boolean>(false);
+  const [depositPaymentMethod, setDepositPaymentMethod] = useState<string>("bKash");
+  const [isUnitSandboxOpen, setIsUnitSandboxOpen] = useState<boolean>(false);
 
   const [detailsModalUnit, setDetailsModalUnit] = useState<HospitalUnit | null>(null);
 
@@ -133,17 +137,53 @@ export default function HospitalUnitsPage() {
 
   // Mutations
   const assignMutation = useMutation({
-    mutationFn: async ({ unitId, patientId, notes }: { unitId: string; patientId: string; notes?: string }) => {
-      return apiClient(`/units/${unitId}/assign`, {
+    mutationFn: async ({
+      unitId,
+      patientId,
+      notes,
+      depositPayment,
+    }: {
+      unitId: string;
+      patientId: string;
+      notes?: string;
+      depositPayment?: {
+        payment_method: string;
+        transaction_ref: string | null;
+        paid_amount: number;
+      };
+    }) => {
+      const assigned = await apiClient(`/units/${unitId}/assign`, {
         method: "POST",
         body: JSON.stringify({ patient_id: patientId, notes }),
       });
+      if (depositPayment) {
+        await apiClient("/confirm-unit-bill", {
+          method: "POST",
+          body: JSON.stringify({
+            unit_id: unitId,
+            patient_id: patientId,
+            days: 1,
+            daily_rate: depositPayment.paid_amount,
+            daily_rate_bdt: depositPayment.paid_amount,
+            payment_method: depositPayment.payment_method,
+            transaction_ref: depositPayment.transaction_ref,
+            paid_amount: depositPayment.paid_amount,
+            notes: `Day-1 Admission Deposit settled via ${depositPayment.payment_method}${
+              depositPayment.transaction_ref ? ` (Ref: ${depositPayment.transaction_ref})` : ""
+            }`,
+          }),
+        });
+      }
+      return assigned;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["hospital-units"] });
+      queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["invoices"] });
       setAssignModalUnit(null);
       setSelectedPatientId("");
       setAdmissionNotes("");
+      setCollectDepositNow(false);
     },
   });
 
@@ -289,7 +329,7 @@ export default function HospitalUnitsPage() {
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Capacity */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+        <div className="interactive-card bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Capacity</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{stats.total} Units</p>
@@ -301,7 +341,7 @@ export default function HospitalUnitsPage() {
         </div>
 
         {/* Booked Units */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+        <div className="interactive-card bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Booked Units</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{stats.booked} Occupied</p>
@@ -313,7 +353,7 @@ export default function HospitalUnitsPage() {
         </div>
 
         {/* Free Units */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+        <div className="interactive-card bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Free Units</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{stats.free} Available</p>
@@ -325,7 +365,7 @@ export default function HospitalUnitsPage() {
         </div>
 
         {/* Occupancy Rate */}
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
+        <div className="interactive-card bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Occupancy Rate</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{stats.occupancyRate}%</p>
@@ -467,10 +507,10 @@ export default function HospitalUnitsPage() {
             const isFree = unit.status === "FREE";
 
             const tileInteractiveClasses = isFree
-              ? "cursor-pointer hover:border-[var(--brand-primary)] hover:shadow-md hover:-translate-y-0.5"
+              ? "interactive-card cursor-pointer"
               : isDoctor
               ? "cursor-not-allowed opacity-90"
-              : "cursor-pointer hover:border-slate-300 hover:shadow-md hover:-translate-y-0.5";
+              : "interactive-card cursor-pointer";
 
             return (
               <div
@@ -615,6 +655,41 @@ export default function HospitalUnitsPage() {
               />
             </div>
 
+            {/* Optional Day-1 Admission Deposit Checkout */}
+            <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2.5 text-xs">
+              <label className="clickable-trigger flex items-center justify-between font-bold text-slate-800">
+                <span>
+                  Collect Day-1 Admission Deposit Now (৳
+                  {Number(assignModalUnit.daily_price || 0).toLocaleString()})
+                </span>
+                <input
+                  type="checkbox"
+                  checked={collectDepositNow}
+                  onChange={(e) => setCollectDepositNow(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+              </label>
+
+              {collectDepositNow && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1">
+                  {["bKash", "Nagad", "SSLCommerz Online", "Card / POS", "Cash Counter"].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setDepositPaymentMethod(m)}
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-bold transition ${
+                        depositPaymentMethod === m
+                          ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
+                          : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Modal Actions */}
             <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
               <button
@@ -628,15 +703,30 @@ export default function HospitalUnitsPage() {
                 type="button"
                 disabled={!selectedPatientId || assignMutation.isPending}
                 onClick={() => {
+                  if (collectDepositNow && depositPaymentMethod !== "Cash Counter") {
+                    setIsUnitSandboxOpen(true);
+                    return;
+                  }
                   assignMutation.mutate({
                     unitId: assignModalUnit.id,
                     patientId: selectedPatientId,
                     notes: admissionNotes,
+                    depositPayment: collectDepositNow
+                      ? {
+                          payment_method: depositPaymentMethod,
+                          transaction_ref: null,
+                          paid_amount: Number(assignModalUnit.daily_price || 0),
+                        }
+                      : undefined,
                   });
                 }}
                 className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition disabled:opacity-50"
               >
-                {assignMutation.isPending ? "Assigning..." : "Confirm Assignment"}
+                {assignMutation.isPending
+                  ? "Assigning..."
+                  : collectDepositNow
+                  ? `Pay ৳${Number(assignModalUnit.daily_price || 0).toLocaleString()} & Admit`
+                  : "Confirm Assignment"}
               </button>
             </div>
           </div>
@@ -680,7 +770,7 @@ export default function HospitalUnitsPage() {
                         }
                       )
                     }
-                    className="text-xs font-bold text-rose-950 hover:underline hover:text-emerald-800 cursor-pointer text-left block"
+                    className="clickable-trigger text-xs font-bold text-rose-950 cursor-pointer text-left block"
                     title="Click to view full Patient Profile"
                   >
                     {detailsModalUnit.patient_name}
@@ -697,7 +787,7 @@ export default function HospitalUnitsPage() {
                           }
                         )
                       }
-                      className="hover:underline hover:text-emerald-800 cursor-pointer"
+                      className="clickable-trigger cursor-pointer"
                     >
                       MRN: {detailsModalUnit.patient_mrn}
                     </button>
@@ -732,7 +822,7 @@ export default function HospitalUnitsPage() {
                         name: detailsModalUnit.doctor_name || undefined,
                       })
                     }
-                    className="font-semibold text-slate-800 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                    className="clickable-trigger font-semibold text-slate-800 cursor-pointer text-left block"
                     title="Click to view Doctor Profile"
                   >
                     {detailsModalUnit.doctor_name || "Doctor"}
@@ -1011,6 +1101,26 @@ export default function HospitalUnitsPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {assignModalUnit && selectedPatientId && (
+        <PaymentSandboxModal
+          isOpen={isUnitSandboxOpen}
+          onClose={() => setIsUnitSandboxOpen(false)}
+          amount={Number(assignModalUnit.daily_price || 0)}
+          title="Hospital Bed / Ward Admission Deposit"
+          referenceLabel={`${assignModalUnit.unit_code} • ${assignModalUnit.unit_name}`}
+          defaultMethod={depositPaymentMethod}
+          onSuccess={async (res) => {
+            setIsUnitSandboxOpen(false);
+            await assignMutation.mutateAsync({
+              unitId: assignModalUnit.id,
+              patientId: selectedPatientId,
+              notes: admissionNotes,
+              depositPayment: res,
+            });
+          }}
+        />
       )}
     </div>
   );

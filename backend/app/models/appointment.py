@@ -4,7 +4,7 @@ import uuid
 from typing import Optional, List
 from datetime import datetime, date
 from sqlalchemy import (
-    String, Boolean, Integer, DateTime, Date, Enum as SAEnum, ForeignKey, Index, Text, func, text
+    String, Boolean, Integer, Numeric, DateTime, Date, Enum as SAEnum, ForeignKey, Index, Text, func, text
 )
 from sqlalchemy.dialects.postgresql import UUID, ExcludeConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -13,6 +13,7 @@ from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, TenantMix
 
 
 class AppointmentStatus(str, enum.Enum):
+    PENDING_PAYMENT = "PENDING_PAYMENT"
     SCHEDULED = "SCHEDULED"
     CONFIRMED = "CONFIRMED"
     CHECKED_IN = "CHECKED_IN"
@@ -79,7 +80,9 @@ class Appointment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         index=True
     )
 
-    # Time Window with Timezone
+    # Time Window with Timezone & Exact Booked Slot Strings
+    scheduled_date: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, index=True)
+    time_slot: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     start_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     end_time: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
@@ -89,9 +92,56 @@ class Appointment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     internal_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     serial_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, comment="Consecutive token/serial number per doctor per date")
 
+    # Prepaid Slot Payment Tracking
+    payment_status: Mapped[Optional[str]] = mapped_column(String(30), default="Paid", nullable=True, index=True)
+    paid_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0, server_default=text("0.0"), nullable=False)
+    payment_method: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    transaction_ref: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+
+    # Doctor-to-Doctor Clinical Referral Tracking
+    is_referral: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("0"),
+        nullable=False,
+        index=True
+    )
+    referred_by_doctor_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("doctor_profiles.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+    referred_by_doctor_name: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    referral_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    carried_forward_prescription_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("prescriptions.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True
+    )
+    patient_condition_badge: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    referral_handover_data: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+        comment="JSON snapshot of diagnosis, symptoms, vitals, medications, and ordered lab tests carried forward on referral"
+    )
+
     # Relationships
     patient: Mapped["Patient"] = relationship("Patient", back_populates="appointments")
-    doctor: Mapped["DoctorProfile"] = relationship("DoctorProfile", back_populates="appointments")
+    doctor: Mapped["DoctorProfile"] = relationship(
+        "DoctorProfile",
+        foreign_keys=[doctor_id],
+        back_populates="appointments"
+    )
+    referred_by_doctor: Mapped[Optional["DoctorProfile"]] = relationship(
+        "DoctorProfile",
+        foreign_keys=[referred_by_doctor_id]
+    )
+    carried_forward_prescription: Mapped[Optional["Prescription"]] = relationship(
+        "Prescription",
+        foreign_keys=[carried_forward_prescription_id]
+    )
     queue_token: Mapped[Optional["QueueToken"]] = relationship(
         "QueueToken",
         back_populates="appointment",

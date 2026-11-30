@@ -118,24 +118,76 @@ export default function LabReportsDashboardPage() {
       }),
   });
 
-  // Query Patients list for selector
-  const { data: patients = [] } = useQuery<PatientOption[]>({
+  // Query Patients list for selector (runs immediately on mount with valid limit <= 100)
+  const {
+    data: patients = [],
+    isLoading: isLoadingPatients,
+    isError: isPatientsError,
+  } = useQuery<PatientOption[]>({
     queryKey: ["patients-selector"],
-    queryFn: () => apiClient<PatientOption[]>("/patients?limit=200"),
-    enabled: showUploadModal,
+    queryFn: async () => {
+      const res = await apiClient<any>("/patients", { params: { limit: 100 } });
+      const list = Array.isArray(res)
+        ? res
+        : res?.data?.items || res?.data || res?.items || res?.patients || [];
+      return Array.isArray(list) ? list : [];
+    },
+    staleTime: 30_000,
   });
 
-  // Filtered patients for dropdown search
+  const normalizeMrnQuery = (raw: string) =>
+    raw.replace(/^mrn\s*:\s*/i, "").trim().toLowerCase();
+
+  // Filtered patients for dropdown search (matches full name, MRN, or phone)
   const filteredPatients = patients.filter((p) => {
-    if (!patientSearch.trim()) return true;
-    const q = patientSearch.toLowerCase();
-    const fullName = `${p.first_name} ${p.last_name}`.toLowerCase();
+    const rawQ = patientSearch.trim();
+    if (!rawQ) return true;
+    const q = rawQ.toLowerCase();
+    const normMrnQ = normalizeMrnQuery(rawQ);
+    const fullName = `${p.first_name || ""} ${p.last_name || ""}`.toLowerCase();
+    const pMrn = (p.mrn || "").toLowerCase();
     return (
       fullName.includes(q) ||
-      (p.mrn && p.mrn.toLowerCase().includes(q)) ||
-      (p.phone && p.phone.includes(q))
+      pMrn.includes(q) ||
+      (normMrnQ.length > 0 && pMrn.includes(normMrnQ)) ||
+      (p.phone && p.phone.toLowerCase().includes(q))
     );
   });
+
+  const findExactPatientByMrn = (rawInput: string): PatientOption | undefined => {
+    const norm = normalizeMrnQuery(rawInput);
+    if (!norm) return undefined;
+    const exact = patients.find((p) => (p.mrn || "").trim().toLowerCase() === norm);
+    if (exact) return exact;
+    if (/^\d{4,}$/.test(norm)) {
+      const suffixMatches = patients.filter((p) =>
+        (p.mrn || "").trim().toLowerCase().endsWith(`-${norm}`)
+      );
+      if (suffixMatches.length === 1) return suffixMatches[0];
+    }
+    return undefined;
+  };
+
+  const handlePatientSearchChange = (val: string) => {
+    setPatientSearch(val);
+    setUploadError(null);
+    const exactMatch = findExactPatientByMrn(val);
+    if (exactMatch) {
+      setSelectedPatientId(exactMatch.id);
+      setCustomMrn("");
+    }
+  };
+
+  const handleCustomMrnChange = (val: string) => {
+    setCustomMrn(val);
+    setUploadError(null);
+    const exactMatch = findExactPatientByMrn(val);
+    if (exactMatch) {
+      setSelectedPatientId(exactMatch.id);
+    } else if (val.trim()) {
+      setSelectedPatientId("");
+    }
+  };
 
   // Upload Mutation
   const uploadMutation = useMutation({
@@ -201,7 +253,29 @@ export default function LabReportsDashboardPage() {
     e.preventDefault();
     setUploadError(null);
 
-    if (!selectedPatientId && !customMrn.trim()) {
+    // Resolve selected patient ID or typed MRN seamlessly
+    let resolvedPatientId = selectedPatientId.trim();
+    if (!resolvedPatientId) {
+      const matchedFromSearch =
+        findExactPatientByMrn(patientSearch) || findExactPatientByMrn(customMrn);
+      if (matchedFromSearch) {
+        resolvedPatientId = matchedFromSearch.id;
+      } else if (patientSearch.trim() && filteredPatients.length === 1) {
+        resolvedPatientId = filteredPatients[0].id;
+      }
+    }
+
+    const cleanedCustomMrn = customMrn.replace(/^mrn\s*:\s*/i, "").trim();
+    const cleanedSearchMrn = normalizeMrnQuery(patientSearch);
+    const looksLikeMrnFromSearch =
+      !resolvedPatientId &&
+      cleanedSearchMrn.length >= 4 &&
+      (/^mrn[-_]/i.test(cleanedSearchMrn) || /^\d{4,}$/.test(cleanedSearchMrn));
+    const resolvedMrn =
+      cleanedCustomMrn ||
+      (looksLikeMrnFromSearch ? patientSearch.replace(/^mrn\s*:\s*/i, "").trim() : "");
+
+    if (!resolvedPatientId && !resolvedMrn) {
       setUploadError("Please select an enrolled patient or provide a valid Patient MRN.");
       return;
     }
@@ -215,15 +289,18 @@ export default function LabReportsDashboardPage() {
     }
 
     const formData = new FormData();
-    if (selectedPatientId) {
-      formData.append("patient_id", selectedPatientId);
+    if (resolvedPatientId) {
+      formData.append("patient_id", resolvedPatientId);
     }
-    if (customMrn.trim()) {
-      formData.append("patient_mrn", customMrn.trim());
+    if (resolvedMrn) {
+      formData.append("patient_mrn", resolvedMrn);
     }
     formData.append("test_name", testName.trim());
-    formData.append("test_category", testCategory);
-    formData.append("test_date", testDate);
+    formData.append("test_category", testCategory || "General");
+    formData.append("category", testCategory || "General");
+    if (testDate && testDate.trim()) {
+      formData.append("test_date", testDate.trim());
+    }
     if (remarks.trim()) {
       formData.append("remarks", remarks.trim());
     }
@@ -284,7 +361,7 @@ export default function LabReportsDashboardPage() {
 
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Reports</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">{reports.length}</p>
@@ -295,7 +372,7 @@ export default function LabReportsDashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Hematology & Blood</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">
@@ -308,7 +385,7 @@ export default function LabReportsDashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Biochemistry & Panels</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">
@@ -321,7 +398,7 @@ export default function LabReportsDashboardPage() {
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">Radiology & Imaging</p>
             <p className="text-2xl font-bold text-slate-900 mt-1">
@@ -364,9 +441,9 @@ export default function LabReportsDashboardPage() {
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3 py-1 rounded-xl text-xs font-semibold transition border ${selectedCategory === cat
-                ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+              className={`px-3 py-1 rounded-xl text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${selectedCategory === cat
+                ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
                 }`}
             >
               {cat}
@@ -393,8 +470,8 @@ export default function LabReportsDashboardPage() {
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[850px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Report Code</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Report Code</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Patient Details</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Investigation / Test</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Category</th>
@@ -405,7 +482,7 @@ export default function LabReportsDashboardPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredReports.map((report) => (
-                  <tr key={report.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={report.id} className="interactive-row transition-colors duration-150">
                     {/* Report Code */}
                     <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                       <div className="flex items-center gap-1.5">
@@ -436,7 +513,7 @@ export default function LabReportsDashboardPage() {
                             phone: report.patient_phone,
                           })
                         }
-                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                        className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block"
                         title="Click to view Patient Profile"
                       >
                         {report.patient_name}
@@ -450,7 +527,7 @@ export default function LabReportsDashboardPage() {
                               phone: report.patient_phone,
                             })
                           }
-                          className="text-emerald-700 font-medium hover:underline cursor-pointer"
+                          className="clickable-trigger text-emerald-700 font-medium cursor-pointer"
                           title="Click to view Patient Profile"
                         >
                           MRN: {report.patient_mrn}
@@ -578,27 +655,56 @@ export default function LabReportsDashboardPage() {
             <form onSubmit={handleUploadSubmit} className="space-y-4">
               {/* Patient Selection */}
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Select Patient *</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">Select Patient *</label>
+                  <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                    {isLoadingPatients
+                      ? "Loading patients..."
+                      : isPatientsError
+                      ? "Patient list unavailable — use MRN"
+                      : `${filteredPatients.length} of ${patients.length} enrolled`}
+                  </span>
+                </div>
                 <div className="space-y-2">
-                  <input
-                    type="text"
-                    value={patientSearch}
-                    onChange={(e) => setPatientSearch(e.target.value)}
-                    placeholder="Search patient by Name, MRN, or Phone..."
-                    className="w-full p-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={patientSearch}
+                      onChange={(e) => handlePatientSearchChange(e.target.value)}
+                      placeholder="Search patient by Name, MRN (e.g. MRN-2026-77477), or Phone..."
+                      className="w-full pl-8 pr-8 p-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    {patientSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPatientSearch("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                        title="Clear patient filter"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <select
                     value={selectedPatientId}
                     onChange={(e) => {
                       setSelectedPatientId(e.target.value);
                       if (e.target.value) setCustomMrn("");
+                      setUploadError(null);
                     }}
                     className="w-full p-2.5 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
                   >
-                    <option value="">-- Choose Enrolled Patient --</option>
+                    <option value="">
+                      {isLoadingPatients
+                        ? "-- Loading Enrolled Patients... --"
+                        : filteredPatients.length === 0
+                        ? "-- No Matching Enrolled Patients --"
+                        : "-- Choose Enrolled Patient --"}
+                    </option>
                     {filteredPatients.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.first_name} {p.last_name} ({p.mrn || "No MRN"} • {p.phone || "No phone"})
+                        {p.first_name} {p.last_name} — {p.mrn || "No MRN"} • {p.phone || "No phone"}
                       </option>
                     ))}
                   </select>
@@ -609,12 +715,9 @@ export default function LabReportsDashboardPage() {
                   <input
                     type="text"
                     value={customMrn}
-                    onChange={(e) => {
-                      setCustomMrn(e.target.value);
-                      if (e.target.value) setSelectedPatientId("");
-                    }}
-                    placeholder="e.g. MRN-2026-0001"
-                    className="px-2 py-1 border border-slate-200 rounded-lg text-xs font-mono w-40 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    onChange={(e) => handleCustomMrnChange(e.target.value)}
+                    placeholder="e.g. MRN-2026-77477"
+                    className="px-2 py-1 border border-slate-200 rounded-lg text-xs font-mono w-44 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                   />
                 </div>
               </div>

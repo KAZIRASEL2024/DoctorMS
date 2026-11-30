@@ -109,8 +109,11 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     amount_bdt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.00, nullable=True)
     paid_amount_bdt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.00, nullable=True)
     due_amount_bdt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.00, nullable=True)
-    payment_status: Mapped[Optional[str]] = mapped_column(String(20), default="Due", nullable=True, index=True)
+    refund_amount_bdt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.00, nullable=True)
+    retained_fee_bdt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.00, nullable=True)
+    payment_status: Mapped[Optional[str]] = mapped_column(String(30), default="Due", nullable=True, index=True)
     payment_method: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    transaction_ref: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     confirmed_by_receptionist_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),

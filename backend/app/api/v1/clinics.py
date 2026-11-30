@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.security import hash_password
+from app.core.avatars import pick_default_avatar
 from app.core.deps import get_current_user, get_current_tenant, require_roles, TenantContext
 from app.models.tenant import Clinic, ClinicSubscription, SubscriptionPlan, SubscriptionStatus
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole
@@ -192,10 +193,23 @@ async def add_clinic_staff(
             last_name=request.last_name,
             phone=request.phone,
             system_role=SystemRole.STAFF,
+            avatar_url=pick_default_avatar(
+                role=request.role.value,
+                full_name=f"{request.first_name} {request.last_name}".strip(),
+                seed=request.email,
+                is_doctor=(request.role == ClinicRole.DOCTOR),
+            ),
             is_active=True
         )
         db.add(user)
         await db.flush()
+    elif not user.avatar_url:
+        user.avatar_url = pick_default_avatar(
+            role=request.role.value,
+            full_name=f"{user.first_name} {user.last_name}".strip(),
+            seed=user.email,
+            is_doctor=(request.role == ClinicRole.DOCTOR),
+        )
 
     # Check if already staff in this clinic
     existing_staff_res = await db.execute(
@@ -233,6 +247,11 @@ async def add_clinic_staff(
                 full_name=f"Nurse {request.first_name} {request.last_name}".strip(),
                 phone=request.phone or "01700000000",
                 email=request.email,
+                avatar_url=user.avatar_url or pick_default_avatar(
+                    role="NURSE",
+                    full_name=f"Nurse {request.first_name} {request.last_name}".strip(),
+                    seed=request.email,
+                ),
                 education=request.qualifications or request.degrees or "B.Sc in Nursing",
                 experience_years=request.designation or "5+ years",
                 service_location=request.chamber_location or "Dhaka Central",
@@ -278,6 +297,12 @@ async def add_clinic_staff(
                 follow_up_fee=follow_fee,
                 follow_up_validity_days=14,
                 bio=f"Senior medical consultant specializing in {spec}.",
+                avatar_url=user.avatar_url or pick_default_avatar(
+                    role="DOCTOR",
+                    full_name=f"{request.first_name} {request.last_name}".strip(),
+                    seed=request.email,
+                    is_doctor=True,
+                ),
                 is_available_for_booking=True if request.is_available is None else request.is_available
             )
             db.add(doctor_obj)
@@ -362,12 +387,20 @@ async def update_staff_doctor_fee(
         np_res = await db.execute(np_stmt)
         nurse_p = np_res.scalar_one_or_none()
         if not nurse_p:
+            nurse_avatar = staff.user.avatar_url or pick_default_avatar(
+                role="NURSE",
+                full_name=f"Nurse {staff.user.first_name} {staff.user.last_name}".strip(),
+                seed=str(staff.user_id),
+            )
+            if not staff.user.avatar_url:
+                staff.user.avatar_url = nurse_avatar
             nurse_p = NurseProfile(
                 clinic_id=tenant.clinic_id,
                 user_id=staff.user_id,
                 full_name=f"Nurse {staff.user.first_name} {staff.user.last_name}".strip(),
                 phone=staff.user.phone or "01700000000",
                 email=staff.user.email,
+                avatar_url=nurse_avatar,
                 education=request.qualifications or request.degrees or "B.Sc in Nursing",
                 experience_years="5+ years",
                 service_location=request.chamber_location or "Dhaka Central",
@@ -433,6 +466,14 @@ async def update_staff_doctor_fee(
         # Create doctor profile
         spec = request.specialization or request.specialty or staff.department or "General Medicine"
         quals = request.degrees or request.qualifications or "MBBS, MD"
+        doc_avatar = staff.user.avatar_url or pick_default_avatar(
+            role="DOCTOR",
+            full_name=f"{staff.user.first_name} {staff.user.last_name}".strip(),
+            seed=str(staff.user_id),
+            is_doctor=True,
+        )
+        if not staff.user.avatar_url:
+            staff.user.avatar_url = doc_avatar
         doctor = DoctorProfile(
             clinic_id=tenant.clinic_id,
             user_id=staff.user_id,
@@ -448,6 +489,7 @@ async def update_staff_doctor_fee(
             follow_up_fee=request.follow_up_fee,
             follow_up_validity_days=14,
             bio=f"Medical specialist in {spec}.",
+            avatar_url=doc_avatar,
             is_available_for_booking=True if request.is_available_for_booking is None else request.is_available_for_booking
         )
         db.add(doctor)

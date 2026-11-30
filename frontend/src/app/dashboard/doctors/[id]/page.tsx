@@ -403,17 +403,17 @@ export default function DoctorDetailPage() {
                 <div className="overflow-x-auto border border-slate-200 rounded-2xl">
                   <table className="w-full text-left text-xs">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
-                        <th className="py-3 px-4">Day of Week</th>
-                        <th className="py-3 px-4">Shift Start</th>
-                        <th className="py-3 px-4">Shift End</th>
-                        <th className="py-3 px-4">Slot Duration</th>
-                        <th className="py-3 px-4 text-right">Status</th>
+                      <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-slate-800 font-bold uppercase tracking-wider text-xs">
+                        <th className="py-3.5 px-4 whitespace-nowrap">Day of Week</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Shift Start</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Shift End</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap">Slot Duration</th>
+                        <th className="py-3.5 px-4 whitespace-nowrap text-right">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {doctor.weekly_schedules.map((s, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/70 transition">
+                        <tr key={idx} className="interactive-row transition-colors duration-150">
                           <td className="py-3 px-4 font-bold text-slate-900">{s.day_name}</td>
                           <td className="py-3 px-4 font-mono text-slate-700">{s.shift_start}</td>
                           <td className="py-3 px-4 font-mono text-slate-700">{s.shift_end}</td>

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.core.deps import get_current_user, get_current_tenant, TenantContext, log_audit_event
 from app.core.security import get_password_hash, verify_password
+from app.core.avatars import pick_default_avatar
 from app.models.user import User, SystemRole, AuditAction, AuditLog
 from app.models.patient import Patient
 
@@ -124,6 +125,12 @@ async def update_user_credentials(
                     first_name=linked_patient.first_name,
                     last_name=linked_patient.last_name,
                     system_role=SystemRole.PATIENT,
+                    avatar_url=pick_default_avatar(
+                        role="PATIENT",
+                        gender=linked_patient.gender.value if linked_patient.gender else None,
+                        full_name=f"{linked_patient.first_name} {linked_patient.last_name}".strip(),
+                        seed=str(linked_patient.id),
+                    ),
                     is_active=True,
                     is_email_verified=True
                 )

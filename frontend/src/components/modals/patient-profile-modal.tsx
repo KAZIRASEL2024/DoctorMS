@@ -28,12 +28,14 @@ import {
   Receipt,
   Sparkles,
   Building2,
+  Share2,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { useBranding } from "@/lib/branding-context";
 import { apiClient } from "@/lib/api-client";
 import { resolveImageUrl } from "@/lib/utils";
 import { PatientFallbackData } from "@/context/profile-preview-context";
+import { ReferPatientModal } from "@/components/modals/refer-patient-modal";
 
 interface PatientProfileData {
   id: string;
@@ -99,8 +101,13 @@ interface PatientProfileModalProps {
 }
 
 export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({ patientId, fallbackData, onClose }) => {
-  const { currentRole } = useAuth();
+  const { currentRole, user } = useAuth();
   const { settings } = useBranding();
+  const isDoctorRole =
+    currentRole === "DOCTOR" ||
+    user?.role === "DOCTOR" ||
+    user?.system_role === "DOCTOR";
+  const [isReferModalOpen, setIsReferModalOpen] = useState(false);
   const isAdminOrStaff =
     currentRole === "SUPER_ADMIN" ||
     currentRole === "CLINIC_ADMIN" ||
@@ -627,14 +634,25 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({ patien
 
                 {isAdminOrStaff && (
                   <>
-                    <Link
-                      href={`/dashboard/appointments/book?patient_id=${patient.id}&mrn=${encodeURIComponent(patient.mrn || "")}`}
-                      onClick={onClose}
-                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
-                    >
-                      <CalendarPlus className="w-3.5 h-3.5" />
-                      <span>Book Visit</span>
-                    </Link>
+                    {isDoctorRole ? (
+                      <button
+                        type="button"
+                        onClick={() => setIsReferModalOpen(true)}
+                        className="clickable-trigger px-3.5 py-2 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Refer to Doctor</span>
+                      </button>
+                    ) : (
+                      <Link
+                        href={`/dashboard/appointments/book?patient_id=${patient.id}&mrn=${encodeURIComponent(patient.mrn || "")}`}
+                        onClick={onClose}
+                        className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs transition"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                        <span>Book Visit</span>
+                      </Link>
+                    )}
 
                     <Link
                       href={`/lab-facilities`}
@@ -668,6 +686,20 @@ export const PatientProfileModal: React.FC<PatientProfileModalProps> = ({ patien
           </div>
         )}
       </div>
+
+      {patient && isReferModalOpen && (
+        <ReferPatientModal
+          isOpen={isReferModalOpen}
+          onClose={() => setIsReferModalOpen(false)}
+          patientId={patient.id}
+          patientName={`${patient.first_name} ${patient.last_name}`.trim()}
+          patientMrn={patient.mrn}
+          onSuccess={() => {
+            setIsReferModalOpen(false);
+            onClose();
+          }}
+        />
+      )}
     </div>
   );
 };

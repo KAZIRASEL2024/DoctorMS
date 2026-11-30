@@ -4,7 +4,7 @@ from app.api.v1.auth import router as auth_router
 from app.api.v1.clinics import router as clinics_router
 from app.api.v1.patients import router as patients_router, get_patient_full_profile
 from app.api.v1.doctors import router as doctors_router, admin_leaves_router, get_doctor_full_profile
-from app.api.v1.appointments import router as appointments_router
+from app.api.v1.appointments import router as appointments_router, doctor_referral_router
 from app.api.v1.queue import router as queue_router
 from app.api.v1.emr import router as emr_router
 from app.api.v1.prescriptions import router as prescriptions_router
@@ -36,6 +36,7 @@ api_v1_router.include_router(clinics_router)
 api_v1_router.include_router(patients_router)
 api_v1_router.include_router(doctors_router)
 api_v1_router.include_router(appointments_router)
+api_v1_router.include_router(doctor_referral_router)
 api_v1_router.include_router(queue_router)
 api_v1_router.include_router(emr_router)
 api_v1_router.include_router(prescriptions_router)

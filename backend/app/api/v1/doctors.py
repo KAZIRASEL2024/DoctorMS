@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, get_optional_current_user, require_roles, TenantContext, log_audit_event
+from app.core.avatars import pick_default_avatar
 from app.models.doctor import DoctorProfile, DoctorSchedule, DoctorBreak, DoctorLeave, LeaveStatus
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole, AuditAction
 from app.models.appointment import Appointment
@@ -409,6 +410,15 @@ async def create_doctor_profile(
     if existing_prof.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Doctor profile already exists")
 
+    doc_avatar = staff.user.avatar_url or pick_default_avatar(
+        role="DOCTOR",
+        full_name=f"{staff.user.first_name} {staff.user.last_name}".strip(),
+        seed=str(staff.user_id),
+        is_doctor=True,
+    )
+    if not staff.user.avatar_url:
+        staff.user.avatar_url = doc_avatar
+
     doctor = DoctorProfile(
         clinic_id=tenant.clinic_id,
         user_id=request.user_id,
@@ -421,6 +431,7 @@ async def create_doctor_profile(
         follow_up_fee=request.follow_up_fee,
         follow_up_validity_days=request.follow_up_validity_days,
         bio=request.bio,
+        avatar_url=doc_avatar,
         is_available_for_booking=True
     )
     db.add(doctor)

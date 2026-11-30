@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { BackButton } from "@/components/ui/back-button";
+import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
 import { NurseProfile } from "@/types";
 import {
   MapPin,
@@ -29,6 +30,13 @@ import {
   Star,
 } from "lucide-react";
 
+function getLocalDateYYYYMMDD(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function NurseDirectoryContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -42,7 +50,7 @@ function NurseDirectoryContent() {
   // Booking Modal State
   const [selectedNurse, setSelectedNurse] = useState<NurseProfile | null>(null);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
-  const [serviceDate, setServiceDate] = useState(new Date().toISOString().split("T")[0]);
+  const [serviceDate, setServiceDate] = useState(getLocalDateYYYYMMDD());
   const [contractedHours, setContractedHours] = useState<number>(4);
   const [shiftTime, setShiftTime] = useState("Day Shift (8:00 AM - 12:00 PM)");
   const [patientAddress, setPatientAddress] = useState("House 42, Road 7, Dhanmondi, Dhaka");
@@ -50,6 +58,8 @@ function NurseDirectoryContent() {
   const [isSubmittingBooking, setIsSubmittingBooking] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
   const [bookingSuccess, setBookingSuccess] = useState<any | null>(null);
+  const [nursePaymentMethod, setNursePaymentMethod] = useState<string>("bKash");
+  const [isNurseSandboxOpen, setIsNurseSandboxOpen] = useState(false);
 
   const durationOptions = [
     { hours: 2, label: "2 Hours", desc: "Short Care / Dressing", defaultShift: "2-Hour Visit (8:00 AM - 10:00 AM)" },
@@ -112,10 +122,19 @@ function NurseDirectoryContent() {
     }
   };
 
+  const resolveAuthToken = () => {
+    if (token) return token;
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("access_token") || localStorage.getItem("token") || null;
+    }
+    return null;
+  };
+
   const handleInitiateBooking = (nurse: NurseProfile) => {
-    if (!user) {
+    const activeToken = resolveAuthToken();
+    if (!user || !activeToken) {
       // Auth-gate: redirect unauthenticated visitor to login
-      router.push(`/login?redirect=/nurses?nurseId=${nurse.id}`);
+      router.push(`/login?redirect=${encodeURIComponent(`/nurses?nurseId=${nurse.id}`)}`);
       return;
     }
     setSelectedNurse(nurse);
@@ -128,34 +147,102 @@ function NurseDirectoryContent() {
     e.preventDefault();
     if (!selectedNurse) return;
 
-    if (!token) {
-      setBookingError("Your login session has expired. Please log in again to reserve a nurse.");
+    const activeToken = resolveAuthToken();
+    if (!user || !activeToken) {
+      setBookingError("Please sign in to confirm your nurse reservation. Redirecting to login...");
+      setTimeout(() => {
+        router.push(`/login?redirect=${encodeURIComponent(`/nurses?nurseId=${selectedNurse.id}`)}`);
+      }, 900);
       return;
     }
 
+    const formattedDate = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate)
+      ? serviceDate
+      : getLocalDateYYYYMMDD(new Date(serviceDate));
+
+    if (nursePaymentMethod === "Cash") {
+      const totalAmt = contractedHours * getHourlyRate(selectedNurse);
+      await submitNurseBookingRequest({
+        formattedDate,
+        activeToken,
+        sandboxPayment: {
+          payment_method: "Cash",
+          transaction_ref: `CASH-${Date.now().toString().slice(-6)}`,
+          paid_amount: totalAmt,
+        },
+      });
+      return;
+    }
+
+    if (nursePaymentMethod !== "Pay at Reception") {
+      setBookingError(null);
+      setIsNurseSandboxOpen(true);
+      return;
+    }
+
+    await submitNurseBookingRequest({
+      formattedDate,
+      activeToken,
+    });
+  };
+
+  const submitNurseBookingRequest = async ({
+    formattedDate,
+    activeToken,
+    sandboxPayment,
+  }: {
+    formattedDate: string;
+    activeToken: string;
+    sandboxPayment?: {
+      payment_method: string;
+      transaction_ref: string;
+      paid_amount: number;
+    };
+  }) => {
+    if (!selectedNurse) return;
     setIsSubmittingBooking(true);
     setBookingError(null);
 
     try {
-      const res = await fetch("/api/v1/nurse-bookings", {
+      const res = await fetch("/api/v1/nurses/bookings", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${activeToken}`,
         },
         body: JSON.stringify({
           nurse_id: selectedNurse.id,
-          service_date: serviceDate,
-          shift_time: shiftTime,
+          service_date: formattedDate,
+          duration_hours: contractedHours,
           contracted_hours: contractedHours,
-          patient_address: patientAddress,
-          care_notes: careNotes,
+          shift: shiftTime,
+          shift_time: shiftTime,
+          address: patientAddress.trim(),
+          patient_address: patientAddress.trim(),
+          notes: careNotes.trim() || null,
+          care_notes: careNotes.trim() || null,
+          ...(sandboxPayment
+            ? {
+                payment_method: sandboxPayment.payment_method,
+                transaction_ref: sandboxPayment.transaction_ref,
+                payment_status: "Paid",
+                paid_amount: sandboxPayment.paid_amount,
+              }
+            : {}),
         }),
       });
 
+      if (res.status === 401) {
+        setBookingError("Your session has expired. Redirecting to login...");
+        setTimeout(() => {
+          router.push(`/login?redirect=${encodeURIComponent("/nurses")}`);
+        }, 900);
+        return;
+      }
+
       if (!res.ok) {
         const errData = await res.json().catch(() => null);
-        let errorMsg = "Failed to confirm nurse booking";
+        let errorMsg = `Reservation failed (HTTP ${res.status})`;
         if (errData) {
           if (typeof errData.detail === "string") {
             errorMsg = errData.detail;
@@ -167,13 +254,22 @@ function NurseDirectoryContent() {
             errorMsg = errData.message;
           }
         }
-        throw new Error(errorMsg);
+        const enrichedErr: any = new Error(errorMsg);
+        enrichedErr.response = { status: res.status, data: errData };
+        throw enrichedErr;
       }
 
       const bookingData = await res.json();
       setBookingSuccess(bookingData);
     } catch (err: any) {
-      setBookingError(err.message || "Failed to submit booking");
+      const detail = err?.response?.data?.detail;
+      const formattedDetail = Array.isArray(detail)
+        ? detail.map((d: any) => d.msg || `${d.loc?.slice(1).join(".")}: ${d.msg}`).join("; ")
+        : typeof detail === "string"
+        ? detail
+        : err?.message;
+      setBookingError(formattedDetail || "Unable to confirm nurse booking. Please verify your details and try again.");
+      throw err;
     } finally {
       setIsSubmittingBooking(false);
     }
@@ -310,7 +406,7 @@ function NurseDirectoryContent() {
             {nurses.map((nurse) => (
               <div
                 key={nurse.id}
-                className="bg-white border border-slate-200 hover:border-emerald-500/50 rounded-2xl p-6 shadow-xs hover:shadow-md transition flex flex-col justify-between"
+                className="interactive-card bg-white border border-slate-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between"
               >
                 <div>
                   {/* Top: DP, Name & Location */}
@@ -418,7 +514,7 @@ function NurseDirectoryContent() {
                   <button
                     type="button"
                     onClick={() => handleInitiateBooking(nurse)}
-                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm shadow-emerald-600/20 flex items-center gap-1.5 transition"
+                    className="btn-brand-primary px-5 py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold shadow-sm shadow-emerald-600/20 flex items-center gap-1.5 hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer"
                   >
                     <span>Book Nurse</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -650,7 +746,7 @@ function NurseDirectoryContent() {
                     <input
                       type="date"
                       required
-                      min={new Date().toISOString().split("T")[0]}
+                      min={getLocalDateYYYYMMDD()}
                       value={serviceDate}
                       onChange={(e) => setServiceDate(e.target.value)}
                       className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white"
@@ -701,16 +797,49 @@ function NurseDirectoryContent() {
                   />
                 </div>
 
+                {/* Payment Method Selector */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                    Payment Gateway / Checkout Option *
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {["bKash", "Nagad", "SSLCommerz Online", "Card / POS", "Cash", "Pay at Reception"].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setNursePaymentMethod(m)}
+                        className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold transition ${
+                          nursePaymentMethod === m
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Financial Summary */}
                 <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-slate-500">Due at Reception:</span>
+                    <span className="text-slate-500">
+                      {nursePaymentMethod === "Pay at Reception"
+                        ? "Due at Reception:"
+                        : nursePaymentMethod === "Cash"
+                        ? "Cash Payable Now:"
+                        : "Payable Now:"}
+                    </span>
                     <span className="font-bold text-slate-800 ml-1">
                       ৳{(contractedHours * getHourlyRate(selectedNurse)).toLocaleString()} BDT
                     </span>
                   </div>
                   <span className="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                    Billed to Patient Invoice
+                    {nursePaymentMethod === "Pay at Reception"
+                      ? "Billed to Patient Invoice"
+                      : nursePaymentMethod === "Cash"
+                      ? "Cash Settlement"
+                      : `${nursePaymentMethod} Sandbox`}
                   </span>
                 </div>
 
@@ -732,7 +861,13 @@ function NurseDirectoryContent() {
                       <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
                     ) : (
                       <>
-                        <span>Confirm Reservation</span>
+                        <span>
+                          {nursePaymentMethod === "Pay at Reception"
+                            ? "Confirm Reservation"
+                            : nursePaymentMethod === "Cash"
+                            ? `Confirm Cash Payment (৳${(contractedHours * getHourlyRate(selectedNurse)).toLocaleString()})`
+                            : `Pay ৳${(contractedHours * getHourlyRate(selectedNurse)).toLocaleString()} & Reserve`}
+                        </span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </>
                     )}
@@ -755,6 +890,30 @@ function NurseDirectoryContent() {
           </div>
         </div>
       </footer>
+
+      {selectedNurse && (
+        <PaymentSandboxModal
+          isOpen={isNurseSandboxOpen}
+          onClose={() => setIsNurseSandboxOpen(false)}
+          amount={contractedHours * getHourlyRate(selectedNurse)}
+          title="Home Care Nurse Booking"
+          referenceLabel={`${selectedNurse.full_name} • ${contractedHours}h (${serviceDate})`}
+          defaultMethod={nursePaymentMethod}
+          onSuccess={async (res) => {
+            const activeToken = resolveAuthToken();
+            if (!activeToken) return;
+            const formattedDate = /^\d{4}-\d{2}-\d{2}$/.test(serviceDate)
+              ? serviceDate
+              : getLocalDateYYYYMMDD(new Date(serviceDate));
+            setIsNurseSandboxOpen(false);
+            await submitNurseBookingRequest({
+              formattedDate,
+              activeToken,
+              sandboxPayment: res,
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

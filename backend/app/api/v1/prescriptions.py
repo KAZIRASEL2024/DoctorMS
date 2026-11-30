@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, require_roles, TenantContext, log_audit_event
 from app.models.prescription import MedicineMaster, Prescription, PrescriptionItem
-from app.models.emr import Encounter, VitalSign
+from app.models.emr import Encounter, VitalSign, LabTest, PatientLabReport
 from app.models.patient import Patient
 from app.models.doctor import DoctorProfile
 from app.models.tenant import Clinic
@@ -360,6 +360,60 @@ async def submit_consultation_treatment(
             instructions=item.instructions
         )
         db.add(p_item)
+
+    # Create PatientLabReport orders for any diagnostic lab tests ordered in consultation
+    if getattr(request, "lab_tests", None):
+        today_str = datetime.now().strftime("%Y%m%d")
+        for idx, lt in enumerate(request.lab_tests):
+            t_name = (lt.test_name or "").strip()
+            if not t_name:
+                continue
+            existing_lr = await db.execute(
+                select(PatientLabReport).where(
+                    PatientLabReport.patient_id == patient.id,
+                    func.lower(PatientLabReport.test_name) == t_name.lower(),
+                    PatientLabReport.status.notin_(["Report Ready", "Completed", "Cancelled"])
+                ).limit(1)
+            )
+            if existing_lr.scalar_one_or_none():
+                continue
+            lab_test_uuid = None
+            resolved_code = lt.test_code
+            resolved_fee = float(lt.fee_bdt or 0.0)
+            if lt.lab_test_id:
+                try:
+                    lab_test_uuid = uuid.UUID(str(lt.lab_test_id))
+                    lt_res = await db.execute(select(LabTest).where(LabTest.id == lab_test_uuid))
+                    lt_obj = lt_res.scalar_one_or_none()
+                    if lt_obj:
+                        resolved_code = resolved_code or lt_obj.test_code
+                        if not resolved_fee:
+                            resolved_fee = float(lt_obj.price_bdt or 0.0)
+                except (ValueError, TypeError):
+                    lab_test_uuid = None
+            doc_user_name = "Attending Physician"
+            if doctor and doctor.staff and doctor.staff.user:
+                u = doctor.staff.user
+                full = f"{u.first_name} {u.last_name}".strip()
+                doc_user_name = full if full.lower().startswith(("dr.", "dr ", "prof.", "prof ")) else f"Dr. {full}"
+            p_fullname = resolve_patient_display_name(patient)
+            order_code = f"LAB-{today_str}-{str(uuid.uuid4())[:4].upper()}"
+            db.add(
+                PatientLabReport(
+                    clinic_id=clinic_id,
+                    order_code=order_code,
+                    patient_id=patient.id,
+                    patient_name=p_fullname,
+                    patient_mrn=patient.mrn,
+                    lab_test_id=lab_test_uuid,
+                    test_name=t_name,
+                    test_code=resolved_code,
+                    fee_bdt=resolved_fee,
+                    ordered_by_doctor=doc_user_name,
+                    status="Sample Collected",
+                    result_summary=lt.notes or "Ordered during clinical consultation"
+                )
+            )
 
     appointment.status = AppointmentStatus.COMPLETED
     if appointment.queue_token:

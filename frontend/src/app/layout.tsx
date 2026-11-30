@@ -1,13 +1,27 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { ReactQueryProvider } from "@/lib/query-provider";
 import { AuthProvider } from "@/lib/auth-context";
 import { BrandingProvider, WebsiteSettings, DEFAULT_BRAND_COLORS } from "@/lib/branding-context";
 import { SidebarProvider } from "@/lib/sidebar-context";
 import { ProfilePreviewProvider } from "@/context/profile-preview-context";
+import { ThemeCustomizerProvider } from "@/context/ThemeCustomizerContext";
+import { ThemeCustomizer } from "@/components/layout/ThemeCustomizer";
 
-const inter = Inter({ subsets: ["latin"], display: "swap" });
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
+  variable: "--font-jakarta",
+  display: "swap",
+});
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-inter",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "DoctorMS - Doctor & Clinic Management System",
@@ -25,6 +39,7 @@ async function getInitialBranding(): Promise<WebsiteSettings | null> {
   try {
     const res = await fetch(`${backendUrl}/api/v1/cms`, {
       cache: "no-store",
+      signal: AbortSignal.timeout(2500),
     });
     if (res.ok) {
       return await res.json();
@@ -34,6 +49,7 @@ async function getInitialBranding(): Promise<WebsiteSettings | null> {
     try {
       const res = await fetch(`${backendUrl}/api/v1/settings/public`, {
         cache: "no-store",
+        signal: AbortSignal.timeout(2500),
       });
       if (res.ok) {
         return await res.json();
@@ -61,21 +77,28 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
+      className={`${plusJakartaSans.variable} ${inter.variable}`}
       style={{
         ["--brand-primary" as any]: brandPrimary,
         ["--brand-button" as any]: brandButton,
         ["--brand-tint" as any]: brandTint,
+        ["--brand-soft-tint" as any]: brandTint,
         ["--brand-bg" as any]: brandBg,
         ["--brand-text" as any]: brandText,
       }}
     >
-      <body className={`${inter.className} font-sans antialiased text-slate-900 bg-slate-50 selection:bg-emerald-100 selection:text-emerald-900`}>
+      <body className={`${plusJakartaSans.className} font-sans antialiased text-slate-900 bg-[#F4F7FB] selection:bg-emerald-100 selection:text-emerald-900`}>
         <ReactQueryProvider>
           <AuthProvider>
             <BrandingProvider initialBranding={initialBranding}>
-              <SidebarProvider>
-                <ProfilePreviewProvider>{children}</ProfilePreviewProvider>
-              </SidebarProvider>
+              <ThemeCustomizerProvider>
+                <SidebarProvider>
+                  <ProfilePreviewProvider>
+                    {children}
+                    <ThemeCustomizer />
+                  </ProfilePreviewProvider>
+                </SidebarProvider>
+              </ThemeCustomizerProvider>
             </BrandingProvider>
           </AuthProvider>
         </ReactQueryProvider>

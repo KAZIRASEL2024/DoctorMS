@@ -114,18 +114,18 @@ export default function AdminClinicsPage() {
         <div className="w-full overflow-x-auto">
           <table className="min-w-[700px] w-full text-left text-sm">
             <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase">
-                <th className="py-3 px-4 whitespace-nowrap">Clinic Name</th>
-                <th className="py-3 px-4 whitespace-nowrap">Slug / Domain</th>
-                <th className="py-3 px-4 whitespace-nowrap">Location</th>
-                <th className="py-3 px-4 whitespace-nowrap">SaaS Tier</th>
-                <th className="py-3 px-4 whitespace-nowrap">Doctors</th>
-                <th className="py-3 px-4 whitespace-nowrap">Status</th>
+              <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                <th className="py-3.5 px-4 whitespace-nowrap">Clinic Name</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Slug / Domain</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Location</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">SaaS Tier</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Doctors</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
               </tr>
             </thead>
           <tbody className="divide-y divide-slate-100">
             {clinics.map((c) => (
-              <tr key={c.id} className="hover:bg-slate-50/80">
+              <tr key={c.id} className="interactive-row transition-colors duration-150">
                 <td className="py-3.5 px-4 font-semibold text-slate-800">
                   {c.name}
                   <div className="text-xs text-slate-400">{c.email} • {c.phone}</div>

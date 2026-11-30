@@ -11,6 +11,7 @@ from app.core.security import (
     hash_password, verify_password, create_access_token, create_refresh_token, decode_token
 )
 from app.core.deps import get_current_user
+from app.core.avatars import pick_default_avatar
 from app.models.user import User, ClinicStaff, SystemRole, ClinicRole
 from app.models.tenant import Clinic
 from app.models.patient import Patient, Gender, BloodGroup
@@ -88,6 +89,11 @@ async def register(request: RegisterUserRequest, db: AsyncSession = Depends(get_
         last_name=request.last_name,
         phone=request.phone,
         system_role=request.system_role,
+        avatar_url=pick_default_avatar(
+            role=request.system_role.value,
+            full_name=f"{request.first_name} {request.last_name}".strip(),
+            seed=request.email,
+        ),
         is_active=True,
         is_email_verified=True
     )
@@ -266,6 +272,7 @@ async def patient_register(request: PatientSelfRegisterRequest, db: AsyncSession
     if not last_name:
         last_name = "User"
 
+    req_gender_str = str(getattr(request.gender, "value", request.gender) or "MALE").upper()
     user = User(
         email=request.email,
         phone=request.phone,
@@ -273,6 +280,12 @@ async def patient_register(request: PatientSelfRegisterRequest, db: AsyncSession
         first_name=first_name,
         last_name=last_name,
         system_role=SystemRole.PATIENT,
+        avatar_url=pick_default_avatar(
+            role="PATIENT",
+            gender=req_gender_str,
+            full_name=f"{first_name} {last_name}".strip(),
+            seed=request.email,
+        ),
         is_active=True,
         is_email_verified=True
     )

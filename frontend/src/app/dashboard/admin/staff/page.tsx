@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { formatDoctorName } from "@/lib/utils";
@@ -59,8 +59,9 @@ export default function AdminStaffPage() {
   const queryClient = useQueryClient();
   const { openDoctorProfile } = useProfilePreview();
 
-  // Filter tab state
-  const [filterRole, setFilterRole] = useState<"ALL" | "DOCTOR" | "NURSE" | "OTHER">("ALL");
+  // Filter & Search state
+  const [filterRole, setFilterRole] = useState<"ALL" | "DOCTOR" | "NURSE" | "RECEPTION" | "ADMIN">("ALL");
+  const [staffSearch, setStaffSearch] = useState("");
 
   // Create Staff Modal State
   const [showModal, setShowModal] = useState(false);
@@ -102,6 +103,29 @@ export default function AdminStaffPage() {
     queryKey: ["clinic-staff"],
     queryFn: () => apiClient<StaffItem[]>("/clinics/staff"),
   });
+
+  const filteredStaff = useMemo(() => {
+    const q = staffSearch.trim().toLowerCase();
+    return staff.filter((s) => {
+      const r = (s.role || "").toUpperCase();
+      if (filterRole === "DOCTOR" && r !== "DOCTOR") return false;
+      if (filterRole === "NURSE" && r !== "NURSE") return false;
+      if (filterRole === "RECEPTION" && r !== "RECEPTIONIST") return false;
+      if (filterRole === "ADMIN" && r !== "CLINIC_ADMIN" && r !== "SUPER_ADMIN" && r !== "ADMIN") return false;
+      if (!q) return true;
+      const fullName = `${s.first_name || ""} ${s.last_name || ""}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        (s.email || "").toLowerCase().includes(q) ||
+        (s.phone || "").toLowerCase().includes(q) ||
+        (s.specialization || "").toLowerCase().includes(q) ||
+        (s.specialty || "").toLowerCase().includes(q) ||
+        (s.department || "").toLowerCase().includes(q) ||
+        (s.designation || "").toLowerCase().includes(q) ||
+        (s.chamber_location || "").toLowerCase().includes(q)
+      );
+    });
+  }, [staff, filterRole, staffSearch]);
 
   const addStaffMutation = useMutation({
     mutationFn: (data: any) =>
@@ -281,58 +305,110 @@ export default function AdminStaffPage() {
         </button>
       </div>
 
-      {/* Role Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => setFilterRole("ALL")}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border ${filterRole === "ALL"
-            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-            }`}
-        >
-          All Staff ({staff.length})
-        </button>
-        <button
-          onClick={() => setFilterRole("DOCTOR")}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border ${filterRole === "DOCTOR"
-            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-            }`}
-        >
-          🩺 Doctors ({staff.filter((s) => s.role === "DOCTOR").length})
-        </button>
-        <button
-          onClick={() => setFilterRole("NURSE")}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border ${filterRole === "NURSE"
-            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-            }`}
-        >
-          👩‍⚕️ Home Care Nurses ({staff.filter((s) => s.role === "NURSE").length})
-        </button>
-        <button
-          onClick={() => setFilterRole("OTHER")}
-          className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border ${filterRole === "OTHER"
-            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
-            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-            }`}
-        >
-          📋 Reception, Lab & Admins ({staff.filter((s) => s.role !== "DOCTOR" && s.role !== "NURSE").length})
-        </button>
+      {/* Search Bar & Role Filter Pills */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={staffSearch}
+              onChange={(e) => setStaffSearch(e.target.value)}
+              placeholder="Search by Name, Email, Phone, Specialty, or Room..."
+              className="w-full pl-9 pr-8 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800 font-medium transition"
+            />
+            {staffSearch && (
+              <button
+                type="button"
+                onClick={() => setStaffSearch("")}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded-full"
+                title="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <span className="text-xs font-medium text-slate-600 tabular-nums">
+            Showing <strong className="text-slate-900">{filteredStaff.length}</strong> of{" "}
+            <strong className="text-slate-900">{staff.length}</strong> staff
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setFilterRole("ALL")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${filterRole === "ALL"
+              ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+              : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
+              }`}
+          >
+            All ({staff.length})
+          </button>
+          <button
+            onClick={() => setFilterRole("DOCTOR")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${filterRole === "DOCTOR"
+              ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+              : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
+              }`}
+          >
+            Doctors ({staff.filter((s) => s.role === "DOCTOR").length})
+          </button>
+          <button
+            onClick={() => setFilterRole("NURSE")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${filterRole === "NURSE"
+              ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+              : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
+              }`}
+          >
+            Nurses ({staff.filter((s) => s.role === "NURSE").length})
+          </button>
+          <button
+            onClick={() => setFilterRole("RECEPTION")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${filterRole === "RECEPTION"
+              ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+              : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
+              }`}
+          >
+            Reception ({staff.filter((s) => s.role === "RECEPTIONIST").length})
+          </button>
+          <button
+            onClick={() => setFilterRole("ADMIN")}
+            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 cursor-pointer border active:scale-[0.99] ${filterRole === "ADMIN"
+              ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-xs"
+              : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
+              }`}
+          >
+            Admin ({staff.filter((s) => ["CLINIC_ADMIN", "SUPER_ADMIN", "ADMIN"].includes(s.role)).length})
+          </button>
+        </div>
       </div>
 
       {/* Staff Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         {isLoading ? (
-          <div className="py-16 text-center text-sm text-slate-400">Loading clinic staff, doctors, and nurses...</div>
+          <div className="py-16 text-center text-sm text-slate-500">Loading clinic staff, doctors, and nurses...</div>
         ) : staff.length === 0 ? (
-          <div className="py-16 text-center text-sm text-slate-400">No staff members enrolled yet.</div>
+          <div className="py-16 text-center text-sm text-slate-500">No staff members enrolled yet.</div>
+        ) : filteredStaff.length === 0 ? (
+          <div className="py-14 text-center space-y-3">
+            <p className="text-sm font-semibold text-slate-700">No staff members match your search or role filter.</p>
+            <button
+              type="button"
+              onClick={() => {
+                setStaffSearch("");
+                setFilterRole("ALL");
+              }}
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+            >
+              Reset Filters
+            </button>
+          </div>
         ) : (
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[750px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Staff Member</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Staff Member</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Role</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Department / Coverage</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Service Fee (৳)</th>
@@ -342,14 +418,7 @@ export default function AdminStaffPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {staff
-                  .filter((s) => {
-                    if (filterRole === "DOCTOR") return s.role === "DOCTOR";
-                    if (filterRole === "NURSE") return s.role === "NURSE";
-                    if (filterRole === "OTHER") return s.role !== "DOCTOR" && s.role !== "NURSE";
-                    return true;
-                  })
-                  .map((s) => {
+                {filteredStaff.map((s) => {
                     const isDoctor = s.role === "DOCTOR";
                     const isNurse = s.role === "NURSE";
                     const displayName = isDoctor
@@ -359,7 +428,7 @@ export default function AdminStaffPage() {
                         : `${s.first_name} ${s.last_name}`;
 
                     return (
-                      <tr key={s.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={s.id} className="interactive-row transition-colors duration-150">
                         {/* Name & Contact */}
                         <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                           {isDoctor ? (
@@ -373,7 +442,7 @@ export default function AdminStaffPage() {
                                   room_number: s.chamber_location || undefined,
                                 })
                               }
-                              className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block"
+                              className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block"
                               title="Click to view full Doctor Profile"
                             >
                               {displayName}
@@ -422,10 +491,10 @@ export default function AdminStaffPage() {
                           ) : isNurse ? (
                             <span className="tabular-nums font-semibold text-emerald-700">
                               ৳{Number(s.consultation_fee ?? 1500).toFixed(2)}
-                              <span className="text-[10px] text-slate-600 font-sans font-normal"> / shift</span>
+                              <span className="text-xs text-slate-600 font-sans font-medium"> / shift</span>
                             </span>
                           ) : (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-slate-600">—</span>
                           )}
                         </td>
 
@@ -436,9 +505,9 @@ export default function AdminStaffPage() {
                               ৳{Number(s.follow_up_fee ?? 500).toFixed(2)}
                             </span>
                           ) : isNurse ? (
-                            <span className="text-xs text-slate-600">Flat Visit</span>
+                            <span className="text-xs font-medium text-slate-600">Flat Visit</span>
                           ) : (
-                            <span className="text-slate-400">—</span>
+                            <span className="text-slate-600">—</span>
                           )}
                         </td>
 

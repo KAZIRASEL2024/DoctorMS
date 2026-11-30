@@ -1,5 +1,6 @@
 """Lab Reports management API routes."""
 import os
+import re
 import uuid
 import datetime
 from typing import Optional, List
@@ -36,9 +37,10 @@ async def upload_lab_report(
     patient_id: Optional[str] = Form(None),
     patient_mrn: Optional[str] = Form(None),
     test_name: str = Form(...),
-    test_category: Optional[str] = Form("Hematology"),
+    test_category: Optional[str] = Form(None),
+    category: Optional[str] = Form(None),
     test_date: Optional[str] = Form(None),
-    remarks: Optional[str] = Form(""),
+    remarks: Optional[str] = Form(None),
     file: UploadFile = File(...),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
@@ -64,9 +66,25 @@ async def upload_lab_report(
             pass
 
     if not patient and patient_mrn:
-        clean_mrn = patient_mrn.strip()
-        p_res = await db.execute(select(Patient).where(func.lower(Patient.mrn) == clean_mrn.lower()))
-        patient = p_res.scalar_one_or_none()
+        clean_mrn = re.sub(r"^mrn\s*:\s*", "", patient_mrn.strip(), flags=re.IGNORECASE).strip()
+        if clean_mrn:
+            p_res = await db.execute(
+                select(Patient).where(
+                    func.lower(Patient.mrn) == clean_mrn.lower(),
+                    Patient.is_deleted == False,
+                )
+            )
+            patient = p_res.scalar_one_or_none()
+            if not patient and clean_mrn.isdigit() and len(clean_mrn) >= 4:
+                suffix_res = await db.execute(
+                    select(Patient).where(
+                        Patient.mrn.ilike(f"%-{clean_mrn}"),
+                        Patient.is_deleted == False,
+                    )
+                )
+                suffix_matches = suffix_res.scalars().all()
+                if len(suffix_matches) == 1:
+                    patient = suffix_matches[0]
 
     if not patient:
         raise HTTPException(
@@ -109,13 +127,16 @@ async def upload_lab_report(
     actor_role = "LAB_ASSISTANT" if current_user.system_role == SystemRole.LAB_ASSISTANT else "SUPER_ADMIN"
     actor_name = f"{current_user.first_name} {current_user.last_name}"
 
+    resolved_category = (test_category or category or "Hematology").strip() or "Hematology"
+    resolved_remarks = (remarks or "").strip()
+
     report = LabReport(
         clinic_id=patient.clinic_id,
         patient_id=patient.id,
         test_name=test_name.strip(),
-        test_category=test_category.strip() if test_category else "General Pathology",
+        test_category=resolved_category,
         test_date=parsed_date,
-        result_summary=remarks.strip() if remarks else f"{test_name} Diagnostic Report Completed",
+        result_summary=resolved_remarks if resolved_remarks else f"{test_name.strip()} Diagnostic Report Completed",
         report_file_url=pdf_url,
         status="Completed",
         lab_name="Metro Diagnostic & Clinical Laboratory, Dhaka",
@@ -125,7 +146,7 @@ async def upload_lab_report(
         ("report_code", report_code),
         ("patient_mrn", patient.mrn),
         ("patient_name", f"{patient.first_name} {patient.last_name}"),
-        ("remarks", remarks.strip() if remarks else ""),
+        ("remarks", resolved_remarks),
         ("pdf_url", pdf_url),
         ("uploaded_by_name", actor_name),
         ("uploaded_by_role", actor_role),

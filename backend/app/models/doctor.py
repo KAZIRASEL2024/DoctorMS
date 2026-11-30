@@ -76,6 +76,7 @@ class DoctorProfile(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
     appointments: Mapped[List["Appointment"]] = relationship(
         "Appointment",
+        foreign_keys="Appointment.doctor_id",
         back_populates="doctor"
     )
 

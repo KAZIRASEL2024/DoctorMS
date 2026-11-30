@@ -268,6 +268,26 @@ export interface QueueToken {
   consultation_start_time?: string;
 }
 
+export interface ReferralMedicationItem {
+  medicine_id?: string | null;
+  medicine_name: string;
+  generic_name?: string | null;
+  dosage?: string;
+  frequency?: string;
+  duration?: string;
+  meal_timing?: string;
+  instructions?: string | null;
+}
+
+export interface ReferralLabTestItem {
+  lab_test_id?: string | null;
+  test_name: string;
+  test_code?: string | null;
+  category?: string | null;
+  fee_bdt?: number;
+  notes?: string | null;
+}
+
 export interface Appointment {
   id: string;
   clinic_id: string;
@@ -276,6 +296,8 @@ export interface Appointment {
   appointment_number: string;
   appointment_type: AppointmentType;
   status: AppointmentStatus;
+  scheduled_date?: string;
+  time_slot?: string;
   start_time: string;
   end_time: string;
   reason_for_visit?: string;
@@ -293,6 +315,24 @@ export interface Appointment {
   chamber_location?: string;
   serial_number?: number;
   serial_code?: string;
+  payment_status?: string;
+  paid_amount?: number;
+  payment_method?: string;
+  transaction_ref?: string;
+  consultation_fee_bdt?: number;
+  is_referral?: boolean;
+  referred_by_doctor_id?: string | null;
+  referred_by_doctor_name?: string | null;
+  referral_reason?: string | null;
+  carried_forward_prescription_id?: string | null;
+  patient_condition_badge?: string | null;
+  carried_forward_diagnosis?: string | null;
+  carried_forward_symptoms?: string | null;
+  carried_forward_vitals?: Record<string, any> | null;
+  carried_forward_bed_assignment?: string | null;
+  carried_forward_advice?: string | null;
+  carried_forward_medications?: ReferralMedicationItem[];
+  carried_forward_lab_tests?: ReferralLabTestItem[];
   patient?: any;
   queue_token?: QueueToken;
   created_at: string;

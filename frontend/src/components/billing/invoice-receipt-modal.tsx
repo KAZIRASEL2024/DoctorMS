@@ -53,6 +53,7 @@ export interface InvoiceModalData {
   due_amount_bdt: number;
   payment_status: string;
   payment_method?: string;
+  transaction_ref?: string;
   confirmed_by_name?: string;
   issue_date?: string;
   created_at: string;
@@ -286,6 +287,12 @@ export function InvoiceReceiptModal({
                     <span className="text-slate-500">Payment Channel:</span>
                     <span className="font-semibold text-slate-900">{invoice.payment_method || "Pending Settlement"}</span>
                   </div>
+                  {invoice.transaction_ref && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Gateway TXN ID:</span>
+                      <span className="font-mono font-bold text-emerald-700">{invoice.transaction_ref}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -312,7 +319,7 @@ export function InvoiceReceiptModal({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {lineItems.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/60">
+                        <tr key={idx} className="interactive-row transition-colors duration-150">
                           <td className="py-3 px-3 text-center text-slate-400 font-semibold">{idx + 1}</td>
                           <td className="py-3 px-3">
                             <div className="font-bold text-slate-900">{item.service}</div>
@@ -509,6 +516,12 @@ export function InvoiceReceiptModal({
                     <span className="text-slate-500">Payment Mode:</span>
                     <span className="font-semibold text-slate-900">{invoice.payment_method || "Pending Settlement"}</span>
                   </div>
+                  {invoice.transaction_ref && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Transaction ID:</span>
+                      <span className="font-mono font-bold text-emerald-800">{invoice.transaction_ref}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -527,7 +540,7 @@ export function InvoiceReceiptModal({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {lineItems.map((item, idx) => (
-                      <tr key={idx}>
+                      <tr key={idx} className="interactive-row transition-colors duration-150">
                         <td className="py-2.5 px-3 text-center font-bold text-slate-500">{idx + 1}</td>
                         <td className="py-2.5 px-3">
                           <div className="font-bold text-slate-900">{item.service}</div>

@@ -224,7 +224,7 @@ export default function AdminDashboard() {
         {/* KPI 1: TOTAL PATIENTS -> /dashboard/admin/patients */}
         <Link
           href="/dashboard/admin/patients"
-          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-sm transition cursor-pointer flex flex-col justify-between group"
+          className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 group-hover:text-slate-700 transition">
@@ -246,7 +246,7 @@ export default function AdminDashboard() {
         {/* KPI 2: TOTAL APPOINTMENTS -> /dashboard/appointments */}
         <Link
           href="/dashboard/appointments"
-          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-sm transition cursor-pointer flex flex-col justify-between group"
+          className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 group-hover:text-slate-700 transition">
@@ -268,7 +268,7 @@ export default function AdminDashboard() {
         {/* KPI 3: ACTIVE DOCTORS -> /dashboard/admin/staff */}
         <Link
           href="/dashboard/admin/staff"
-          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-sm transition cursor-pointer flex flex-col justify-between group"
+          className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 group-hover:text-slate-700 transition">
@@ -290,7 +290,7 @@ export default function AdminDashboard() {
         {/* KPI 4: GROSS REVENUE (`৳`) -> /dashboard/admin/billing */}
         <Link
           href="/dashboard/admin/billing"
-          className="bg-white p-5 rounded-xl border border-slate-200 hover:border-slate-300 shadow-xs hover:shadow-sm transition cursor-pointer flex flex-col justify-between group"
+          className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex flex-col justify-between group"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 group-hover:text-slate-700 transition">
@@ -353,7 +353,7 @@ export default function AdminDashboard() {
                   return (
                     <div
                       key={act.id || idx}
-                      className="p-2.5 rounded-lg border border-slate-100 bg-slate-50/50 hover:bg-slate-50 transition flex items-start gap-2.5"
+                      className="interactive-card p-2.5 rounded-lg border border-slate-100 bg-slate-50/50 flex items-start gap-2.5"
                     >
                       <div className="w-6 h-6 rounded-md bg-white border border-slate-200 text-slate-600 flex items-center justify-center shrink-0 mt-0.5">
                         {isAdmission ? (
@@ -454,7 +454,7 @@ export default function AdminDashboard() {
                     <Link
                       key={unit.id}
                       href="/dashboard/units"
-                      className="bg-white border border-slate-200 hover:border-slate-300 shadow-xs rounded-lg p-2.5 transition flex flex-col justify-between group text-left cursor-pointer"
+                      className="interactive-card bg-white border border-slate-200 shadow-xs rounded-lg p-2.5 flex flex-col justify-between group text-left"
                     >
                       <div>
                         <div className="flex items-center justify-between gap-1 mb-1">
@@ -589,13 +589,13 @@ export default function AdminDashboard() {
         <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
           <table className="min-w-[700px] w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-600 whitespace-nowrap">
-                <th className="pb-3 px-4 whitespace-nowrap sticky left-0 bg-white z-10 shadow-xs">Doctor</th>
-                <th className="pb-3 px-4 whitespace-nowrap">Specialization</th>
-                <th className="pb-3 px-4 whitespace-nowrap">Consult Fee</th>
-                <th className="pb-3 px-4 whitespace-nowrap">Follow-up Fee</th>
-                <th className="pb-3 px-4 whitespace-nowrap">Status</th>
-                <th className="pb-3 px-4 text-right whitespace-nowrap">Action</th>
+              <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-800 whitespace-nowrap">
+                <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Doctor</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Specialization</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Consult Fee</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Follow-up Fee</th>
+                <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                <th className="py-3.5 px-4 text-right whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -607,7 +607,7 @@ export default function AdminDashboard() {
                 </tr>
               ) : (
                 doctors.map((d) => (
-                  <tr key={d.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={d.id} className="interactive-row transition-colors duration-150">
                     <td className="py-3 px-4 font-semibold text-slate-800 sticky left-0 bg-white z-10 shadow-xs">
                       {formatDoctorName(d.first_name, d.last_name)}
                     </td>
@@ -632,7 +632,7 @@ export default function AdminDashboard() {
                     <td className="py-3 text-right">
                       <button
                         onClick={() => openEditModal(d)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition"
+                        className="btn-brand-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 transition-all duration-150 cursor-pointer"
                       >
                         <Edit3 className="w-3 h-3 text-emerald-600" />
                         <span>Edit Fee</span>

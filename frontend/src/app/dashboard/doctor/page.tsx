@@ -1,45 +1,66 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
-import { Appointment } from "@/types";
 import {
-  Stethoscope,
-  Users,
+  Activity,
+  AlertCircle,
+  ArrowRight,
+  ArrowUpDown,
+  Bed,
+  Calendar,
   CheckCircle,
   Clock,
-  Calendar,
   FileText,
-  Activity,
-  ArrowRight,
-  Search,
-  Plus,
-  Trash2,
-  Heart,
-  Thermometer,
-  Bed,
-  AlertCircle,
-  X,
-  Printer,
-  ShieldCheck,
   Lock,
-  ArrowUpDown,
-  Download,
+  Printer,
+  Share2,
+  Stethoscope,
   UserCheck,
+  X,
 } from "lucide-react";
-import Link from "next/link";
+import { apiClient } from "@/lib/api-client";
 import { useBranding } from "@/lib/branding-context";
 import { useProfilePreview } from "@/context/profile-preview-context";
-import { resolveImageUrl } from "@/lib/utils";
+import { ReferralLabTestItem } from "@/types";
+import { DoctorQueuePanel } from "@/components/doctor/DoctorQueuePanel";
+import { ConsultationPrescriptionEditor } from "@/components/doctor/ConsultationPrescriptionEditor";
+import { ReferDoctorModal } from "@/components/doctor/ReferDoctorModal";
+import { PrintablePrescriptionModal } from "@/components/doctor/PrintablePrescriptionModal";
+import {
+  BedAssignmentType,
+  ClinicBrandingExtended,
+  DoctorAppointment,
+  DoctorPrescriptionRecord,
+  HospitalUnitOption,
+  LabTestCatalogItem,
+  MealTiming,
+  MedicationItem,
+  QueueTabKey,
+  ReferralSuccessResult,
+} from "@/components/doctor/types";
 
-interface MedicationItem {
-  medicine_name: string;
-  dosage: string;
-  frequency: string;
-  duration: string;
-  meal_timing: "BEFORE_MEAL" | "AFTER_MEAL" | "WITH_MEAL" | "BEDTIME" | "EMPTY_STOMACH";
-  instructions: string;
+interface ConsultationResponse {
+  id: string;
+  prescription_code?: string;
+}
+
+interface CancelResponse {
+  message?: string;
+}
+
+interface NoShowSwapResponse {
+  message?: string;
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.length > 0) return msg;
+  }
+  return fallback;
 }
 
 export default function DoctorDashboard() {
@@ -48,27 +69,31 @@ export default function DoctorDashboard() {
   const { openPatientProfile } = useProfilePreview();
 
   // Queue tabs: Today (default), Checked-In, Completed, Upcoming / All
-  const [activeTab, setActiveTab] = useState<"TODAY" | "CHECKED_IN" | "COMPLETED" | "UPCOMING">("TODAY");
+  const [activeTab, setActiveTab] = useState<QueueTabKey>("TODAY");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Modal Consultation state
-  const [selectedAppointment, setSelectedAppointment] = useState<Appointment | null>(null);
+  const [selectedAppointment, setSelectedAppointment] = useState<DoctorAppointment | null>(null);
   const [isConsultModalOpen, setIsConsultModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [successBanner, setSuccessBanner] = useState<{ message: string; rxCode?: string; rxId?: string } | null>(null);
+  const [successBanner, setSuccessBanner] = useState<{
+    message: string;
+    rxCode?: string;
+    rxId?: string;
+  } | null>(null);
 
   // Prescription View/Print Modal state (for Completed tab)
   const [isPrescriptionModalOpen, setIsPrescriptionModalOpen] = useState(false);
-  const [selectedPrescription, setSelectedPrescription] = useState<any | null>(null);
+  const [selectedPrescription, setSelectedPrescription] = useState<DoctorPrescriptionRecord | null>(null);
 
   // Clinical Summary Modal state
   const [isSummaryModalOpen, setIsSummaryModalOpen] = useState(false);
-  const [selectedSummaryAppointment, setSelectedSummaryAppointment] = useState<Appointment | null>(null);
+  const [selectedSummaryAppointment, setSelectedSummaryAppointment] = useState<DoctorAppointment | null>(null);
 
   // Form states for Consultation / Rx
   const [symptoms, setSymptoms] = useState("");
   const [diagnosis, setDiagnosis] = useState("");
-  const [bedAssignment, setBedAssignment] = useState<"OPD" | "BED" | "CABIN" | "ICU" | "CCU">("OPD");
+  const [bedAssignment, setBedAssignment] = useState<BedAssignmentType>("OPD");
   const [selectedUnitId, setSelectedUnitId] = useState<string>("");
   const [bpSystolic, setBpSystolic] = useState("");
   const [bpDiastolic, setBpDiastolic] = useState("");
@@ -89,10 +114,13 @@ export default function DoctorDashboard() {
       instructions: "Take after food with plenty of water",
     },
   ]);
+  const [orderedLabTests, setOrderedLabTests] = useState<ReferralLabTestItem[]>([]);
+  const [selectedCatalogLabId, setSelectedCatalogLabId] = useState<string>("");
+  const [isReferModalOpen, setIsReferModalOpen] = useState(false);
 
   // Slot Management Modal state (Reschedule & No-Show Swap)
   const [isSlotModalOpen, setIsSlotModalOpen] = useState(false);
-  const [slotTargetAppointment, setSlotTargetAppointment] = useState<Appointment | null>(null);
+  const [slotTargetAppointment, setSlotTargetAppointment] = useState<DoctorAppointment | null>(null);
   const [slotActiveTab, setSlotActiveTab] = useState<"RESCHEDULE" | "SWAP">("RESCHEDULE");
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduleTime, setRescheduleTime] = useState("");
@@ -102,30 +130,129 @@ export default function DoctorDashboard() {
   const [isSlotSubmitting, setIsSlotSubmitting] = useState(false);
   const [slotActionFeedback, setSlotActionFeedback] = useState<string | null>(null);
 
+  // Doctor 5-Hour Policy Cancellation Modal state
+  const [cancelTargetAppt, setCancelTargetAppt] = useState<DoctorAppointment | null>(null);
+  const [doctorCancelReason, setDoctorCancelReason] = useState("");
+  const [isCancellingAppt, setIsCancellingAppt] = useState(false);
+  const [doctorCancelError, setDoctorCancelError] = useState<string | null>(null);
+
   // Date & Time formatting helpers
   const formatBookedSlot = (dateStr: string) => {
     if (!dateStr) return "N/A";
     const d = new Date(dateStr);
-    const dateFormatted = d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-    const timeFormatted = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const dateFormatted = d.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    const timeFormatted = d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
     return `${dateFormatted} • ${timeFormatted}`;
   };
 
-  const isSlotLocked = (start_time: string, status?: string) => {
+  const getAppointmentDateTime = (appt: DoctorAppointment): Date | null => {
+    if (!appt) return null;
+    if (appt.scheduled_date && /^\d{4}-\d{2}-\d{2}$/.test(appt.scheduled_date) && appt.time_slot) {
+      const [y, m, d] = appt.scheduled_date.split("-").map(Number);
+      const match = appt.time_slot.trim().toUpperCase().match(/(\d{1,2}):(\d{2})(?:\s*(AM|PM))?/);
+      if (match) {
+        let h = parseInt(match[1], 10);
+        const min = parseInt(match[2], 10);
+        const mer = match[3];
+        if (mer === "PM" && h < 12) h += 12;
+        if (mer === "AM" && h === 12) h = 0;
+        return new Date(y, m - 1, d, h, min, 0);
+      }
+    }
+    if (appt.start_time) {
+      const mIso = appt.start_time.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+      if (mIso) {
+        return new Date(
+          Number(mIso[1]),
+          Number(mIso[2]) - 1,
+          Number(mIso[3]),
+          Number(mIso[4]),
+          Number(mIso[5]),
+          0
+        );
+      }
+      const parsed = new Date(appt.start_time);
+      return isNaN(parsed.getTime()) ? null : parsed;
+    }
+    return null;
+  };
+
+  const getHoursUntilVisit = (appt: DoctorAppointment): number => {
+    const dt = getAppointmentDateTime(appt);
+    if (!dt) return 0;
+    return (dt.getTime() - Date.now()) / (1000 * 60 * 60);
+  };
+
+  const formatRemainingWindowLabel = (hours: number): string => {
+    if (hours <= 0) return "Visit time has passed";
+    const totalMins = Math.floor(hours * 60);
+    const h = Math.floor(totalMins / 60);
+    const m = totalMins % 60;
+    return `${h}h ${m}m remaining — eligible under 5-hour rule`;
+  };
+
+  const openDoctorCancelModal = (appt: DoctorAppointment) => {
+    setCancelTargetAppt(appt);
+    setDoctorCancelReason("");
+    setDoctorCancelError(null);
+  };
+
+  const handleConfirmDoctorCancel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTargetAppt) return;
+    setIsCancellingAppt(true);
+    setDoctorCancelError(null);
+    try {
+      const res = await apiClient<CancelResponse>(`/appointments/${cancelTargetAppt.id}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({
+          cancellation_reason: doctorCancelReason.trim() || null,
+        }),
+      });
+      queryClient.invalidateQueries({ queryKey: ["doctor-appointments"] });
+      queryClient.invalidateQueries({ queryKey: ["doctor-live-queue"] });
+      refetch();
+      setIsSlotModalOpen(false);
+      setCancelTargetAppt(null);
+      setSuccessBanner({
+        message:
+          res?.message || `Appointment ${cancelTargetAppt.appointment_number} cancelled cleanly.`,
+      });
+      setTimeout(() => setSuccessBanner(null), 7000);
+    } catch (err: unknown) {
+      setDoctorCancelError(getErrorMessage(err, "Cancellation window closed or request failed."));
+    } finally {
+      setIsCancellingAppt(false);
+    }
+  };
+
+  const isSlotLocked = (startTime: string, status?: string) => {
     if (status === "CHECKED_IN" || status === "IN_CONSULTATION" || status === "COMPLETED") return false;
-    if (!start_time) return false;
-    const slotTime = new Date(start_time).getTime();
+    if (!startTime) return false;
+    const slotTime = new Date(startTime).getTime();
     const now = Date.now();
     // Allow grace window of 5 minutes before scheduled slot
     return slotTime > now + 5 * 60 * 1000;
   };
 
-  const getLockBadgeText = (start_time: string) => {
-    if (!start_time) return "Locked";
-    const d = new Date(start_time);
+  const getLockBadgeText = (startTime: string) => {
+    if (!startTime) return "Locked";
+    const d = new Date(startTime);
     const now = new Date();
     const isSameDay = d.toDateString() === now.toDateString();
-    const timeFormatted = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true });
+    const timeFormatted = d.toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
     if (isSameDay) {
       return `Locked until ${timeFormatted}`;
     }
@@ -133,7 +260,7 @@ export default function DoctorDashboard() {
     return `Locked until ${dateFormatted}, ${timeFormatted}`;
   };
 
-  const openSlotManagement = (appt: Appointment) => {
+  const openSlotManagement = (appt: DoctorAppointment) => {
     setSlotTargetAppointment(appt);
     setSlotActiveTab("RESCHEDULE");
     setSlotActionFeedback(null);
@@ -176,8 +303,8 @@ export default function DoctorDashboard() {
         setIsSlotModalOpen(false);
         setSlotActionFeedback(null);
       }, 1200);
-    } catch (err: any) {
-      alert(`Reschedule failed: ${err.message || "Could not update slot"}`);
+    } catch (err: unknown) {
+      alert(`Reschedule failed: ${getErrorMessage(err, "Could not update slot")}`);
     } finally {
       setIsSlotSubmitting(false);
     }
@@ -188,13 +315,16 @@ export default function DoctorDashboard() {
     if (!slotTargetAppointment) return;
     setIsSlotSubmitting(true);
     try {
-      const res = await apiClient<any>(`/appointments/${slotTargetAppointment.id}/no-show-swap`, {
-        method: "POST",
-        body: JSON.stringify({
-          swap_with_appointment_id: swapSelectedApptId || null,
-          cancellation_reason: noShowReason || "Patient No-Show",
-        }),
-      });
+      const res = await apiClient<NoShowSwapResponse>(
+        `/appointments/${slotTargetAppointment.id}/no-show-swap`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            swap_with_appointment_id: swapSelectedApptId || null,
+            cancellation_reason: noShowReason || "Patient No-Show",
+          }),
+        }
+      );
       queryClient.invalidateQueries({ queryKey: ["doctor-appointments"] });
       queryClient.invalidateQueries({ queryKey: ["doctor-live-queue"] });
       refetch();
@@ -203,31 +333,37 @@ export default function DoctorDashboard() {
         setIsSlotModalOpen(false);
         setSlotActionFeedback(null);
       }, 1200);
-    } catch (err: any) {
-      alert(`No-Show & Swap failed: ${err.message || "Failed to process request"}`);
+    } catch (err: unknown) {
+      alert(`No-Show & Swap failed: ${getErrorMessage(err, "Failed to process request")}`);
     } finally {
       setIsSlotSubmitting(false);
     }
   };
 
   // Fetch all appointments for the logged-in doctor
-  const { data: allAppointments = [], refetch, isLoading } = useQuery({
+  const { data: allAppointments = [], refetch, isLoading } = useQuery<DoctorAppointment[]>({
     queryKey: ["doctor-appointments"],
-    queryFn: () => apiClient<Appointment[]>("/appointments"),
+    queryFn: () => apiClient<DoctorAppointment[]>("/appointments"),
     refetchInterval: 5000,
   });
 
   // Fetch hospital units for ward/cabin disposition assignment
-  const { data: hospitalUnits = [] } = useQuery<any[]>({
+  const { data: hospitalUnits = [] } = useQuery<HospitalUnitOption[]>({
     queryKey: ["hospital-units"],
-    queryFn: () => apiClient<any[]>("/units"),
+    queryFn: () => apiClient<HospitalUnitOption[]>("/units"),
   });
 
   // Fetch prescriptions for Completed tab & viewing/printing
-  const { data: prescriptionsList = [] } = useQuery<any[]>({
+  const { data: prescriptionsList = [] } = useQuery<DoctorPrescriptionRecord[]>({
     queryKey: ["prescriptions-list"],
-    queryFn: () => apiClient<any[]>("/prescriptions"),
+    queryFn: () => apiClient<DoctorPrescriptionRecord[]>("/prescriptions"),
     refetchInterval: 8000,
+  });
+
+  // Fetch hospital diagnostic lab tests catalog
+  const { data: labCatalog = [] } = useQuery<LabTestCatalogItem[]>({
+    queryKey: ["public-lab-tests"],
+    queryFn: () => apiClient<LabTestCatalogItem[]>("/public/lab-tests").catch(() => []),
   });
 
   const getLocalDateStr = (d = new Date()) => {
@@ -238,10 +374,15 @@ export default function DoctorDashboard() {
   };
 
   const todayDateStr = getLocalDateStr();
+  const todayStr = todayDateStr;
 
   // Today's appointments sorted chronologically by start_time
   const todayAppointments = allAppointments
-    .filter((a) => a.start_time && (a.start_time.startsWith(todayDateStr) || a.start_time.split("T")[0] === todayDateStr))
+    .filter(
+      (a) =>
+        a.start_time &&
+        (a.start_time.startsWith(todayDateStr) || a.start_time.split("T")[0] === todayDateStr)
+    )
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
   const todayCompleted = todayAppointments.filter((a) => a.status === "COMPLETED");
@@ -254,22 +395,32 @@ export default function DoctorDashboard() {
     .filter((a) => {
       if (!a.start_time) return false;
       const isPast = new Date(a.start_time).getTime() < new Date(`${todayDateStr}T00:00:00`).getTime();
-      const isToday = a.start_time.startsWith(todayDateStr) || a.start_time.split("T")[0] === todayDateStr;
-      return !isPast && !isToday && a.status !== "COMPLETED" && a.status !== "CANCELLED" && a.status !== "NO_SHOW";
+      const isToday =
+        a.start_time.startsWith(todayDateStr) || a.start_time.split("T")[0] === todayDateStr;
+      return (
+        !isPast &&
+        !isToday &&
+        a.status !== "COMPLETED" &&
+        a.status !== "CANCELLED" &&
+        a.status !== "NO_SHOW"
+      );
     })
     .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
 
-  // Determine Smart Hero Card Patient:
-  // Priority 1: In Consultation
-  let heroPatient = todayAppointments.find((a) => a.status === "IN_CONSULTATION") ||
-                    allAppointments.find((a) => a.status === "IN_CONSULTATION" && a.start_time?.startsWith(todayDateStr));
-  let heroMode: "IN_CONSULTATION" | "CURRENT_SLOT" | "UPCOMING_FALLBACK" | "ALL_DONE" = "IN_CONSULTATION";
+  // Determine Smart Hero Card Patient
+  let heroPatient: DoctorAppointment | null =
+    todayAppointments.find((a) => a.status === "IN_CONSULTATION") ||
+    allAppointments.find(
+      (a) => a.status === "IN_CONSULTATION" && a.start_time?.startsWith(todayDateStr)
+    ) ||
+    null;
+  let heroMode: "IN_CONSULTATION" | "CURRENT_SLOT" | "UPCOMING_FALLBACK" | "ALL_DONE" =
+    "IN_CONSULTATION";
 
   if (heroPatient) {
     heroMode = "IN_CONSULTATION";
   } else if (todayActive.length > 0) {
     heroMode = "CURRENT_SLOT";
-    // Priority 2: checked-in patient ready for current/upcoming slot, else first scheduled patient today
     const checkedIn = todayActive.find((a) => a.status === "CHECKED_IN");
     heroPatient = checkedIn || todayActive[0];
   } else if (upcomingAppointments.length > 0) {
@@ -280,8 +431,8 @@ export default function DoctorDashboard() {
     heroPatient = null;
   }
 
-  // Quick check-in handler for receptionist & doctor synchronization
-  const handleCheckIn = async (appt: Appointment) => {
+  // Quick check-in handler
+  const handleCheckIn = async (appt: DoctorAppointment) => {
     try {
       await apiClient(`/appointments/${appt.id}/status`, {
         method: "PATCH",
@@ -292,21 +443,26 @@ export default function DoctorDashboard() {
       queryClient.invalidateQueries({ queryKey: ["all-appointments"] });
       queryClient.invalidateQueries({ queryKey: ["live-queue"] });
       refetch();
-    } catch (err: any) {
-      alert(`Check-in failed: ${err.message || "Could not update status"}`);
+    } catch (err: unknown) {
+      alert(`Check-in failed: ${getErrorMessage(err, "Could not update status")}`);
     }
   };
 
-  const openPrescriptionModalForAppt = async (appt: Appointment) => {
+  const openPrescriptionModalForAppt = async (appt: DoctorAppointment) => {
     const rx = prescriptionsList.find(
-      (p) => p.appointment_id === appt.id || (p.patient_id === appt.patient_id && p.doctor_id === appt.doctor_id) || p.patient_id === appt.patient_id
+      (p) =>
+        p.appointment_id === appt.id ||
+        (p.patient_id === appt.patient_id && p.doctor_id === appt.doctor_id) ||
+        p.patient_id === appt.patient_id
     );
     if (rx) {
       setSelectedPrescription(rx);
       setIsPrescriptionModalOpen(true);
     } else {
       try {
-        const fetched = await apiClient<any[]>(`/prescriptions?patient_id=${appt.patient_id}`);
+        const fetched = await apiClient<DoctorPrescriptionRecord[]>(
+          `/prescriptions?patient_id=${appt.patient_id}`
+        );
         if (fetched && fetched.length > 0) {
           setSelectedPrescription(fetched[0]);
           setIsPrescriptionModalOpen(true);
@@ -321,7 +477,7 @@ export default function DoctorDashboard() {
     }
   };
 
-  const openClinicalSummary = (appt: Appointment) => {
+  const openClinicalSummary = (appt: DoctorAppointment) => {
     setSelectedSummaryAppointment(appt);
     setIsSummaryModalOpen(true);
   };
@@ -334,7 +490,8 @@ export default function DoctorDashboard() {
   const downloadPrescriptionPdf = async (rxId: string, code: string) => {
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
-      const activeClinicId = typeof window !== "undefined" ? localStorage.getItem("active_clinic_id") : "";
+      const activeClinicId =
+        typeof window !== "undefined" ? localStorage.getItem("active_clinic_id") : "";
       const res = await fetch(`/api/v1/prescriptions/${rxId}/pdf?token=${token || ""}`, {
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -358,42 +515,87 @@ export default function DoctorDashboard() {
   };
 
   // Open Consultation Modal
-  const openConsultation = async (appt: Appointment) => {
+  const openConsultation = async (appt: DoctorAppointment) => {
     if (isSlotLocked(appt.start_time, appt.status)) {
-      alert(`Slot is locked until ${formatBookedSlot(appt.start_time)}. Please use 'Manage Slot / Swap' to reschedule if seeing the patient now.`);
+      alert(
+        `Slot is locked until ${formatBookedSlot(appt.start_time)}. Please use 'Manage Slot / Swap' to reschedule if seeing the patient now.`
+      );
       return;
     }
 
     setSelectedAppointment(appt);
-    setSymptoms(appt.reason_for_visit || "");
-    setDiagnosis("");
-    setBedAssignment("OPD");
-    setBpSystolic("120");
-    setBpDiastolic("80");
-    setPulse("74");
-    setTemperature("98.6");
-    setWeightKg("68");
-    setHeightCm("172");
-    setSpo2("98");
-    setGeneralAdvice("Rest adequately, drink plenty of fluids, and take medications as directed.");
-    
+    const vit = (appt.carried_forward_vitals || {}) as Record<string, string | number | null | undefined>;
+    const validBed = ["OPD", "BED", "CABIN", "ICU", "CCU"].includes(
+      String(appt.carried_forward_bed_assignment || "").toUpperCase()
+    )
+      ? (String(appt.carried_forward_bed_assignment).toUpperCase() as BedAssignmentType)
+      : "OPD";
+
+    setSymptoms(appt.carried_forward_symptoms || appt.reason_for_visit || "");
+    setDiagnosis(appt.carried_forward_diagnosis || "");
+    setBedAssignment(validBed);
+    setBpSystolic(String(vit.systolic ?? vit.blood_pressure_systolic ?? "120"));
+    setBpDiastolic(String(vit.diastolic ?? vit.blood_pressure_diastolic ?? "80"));
+    setPulse(String(vit.pulse ?? vit.heart_rate_bpm ?? "74"));
+    setTemperature(String(vit.temp ?? vit.temperature_f ?? "98.6"));
+    setWeightKg(String(vit.weight ?? vit.weight_kg ?? "68"));
+    setHeightCm(String(vit.height ?? vit.height_cm ?? "172"));
+    setSpo2(String(vit.spo2_percent ?? "98"));
+    setGeneralAdvice(
+      appt.carried_forward_advice ||
+        "Rest adequately, drink plenty of fluids, and take medications as directed."
+    );
+
     // Set follow up date to 7 days later
     const futureDate = new Date();
     futureDate.setDate(futureDate.getDate() + 7);
     setFollowUpDate(futureDate.toISOString().split("T")[0]);
 
-    setMedicines([
-      {
-        medicine_name: "Tab. Napa Extra (Paracetamol 500mg)",
-        dosage: "1 Tablet",
-        frequency: "1-0-1",
-        duration: "5 Days",
-        meal_timing: "AFTER_MEAL",
-        instructions: "Take after meals",
-      },
-    ]);
+    if (
+      Array.isArray(appt.carried_forward_medications) &&
+      appt.carried_forward_medications.length > 0
+    ) {
+      const validTimings: MealTiming[] = [
+        "BEFORE_MEAL",
+        "AFTER_MEAL",
+        "WITH_MEAL",
+        "BEDTIME",
+        "EMPTY_STOMACH",
+      ];
+      setMedicines(
+        appt.carried_forward_medications.map((m) => {
+          const upper = String(m.meal_timing || "").toUpperCase() as MealTiming;
+          const normalizedTiming: MealTiming = validTimings.includes(upper)
+            ? upper
+            : "AFTER_MEAL";
+          return {
+            medicine_name: m.medicine_name || "",
+            dosage: m.dosage || "1 Tablet",
+            frequency: m.frequency || "1-0-1",
+            duration: m.duration || "5 Days",
+            meal_timing: normalizedTiming,
+            instructions: m.instructions || "Take after meals",
+          };
+        })
+      );
+    } else {
+      setMedicines([
+        {
+          medicine_name: "Tab. Napa Extra (Paracetamol 500mg)",
+          dosage: "1 Tablet",
+          frequency: "1-0-1",
+          duration: "5 Days",
+          meal_timing: "AFTER_MEAL",
+          instructions: "Take after meals",
+        },
+      ]);
+    }
 
-    // Update appointment status to IN_CONSULTATION if it is still SCHEDULED or CHECKED_IN
+    setOrderedLabTests(
+      Array.isArray(appt.carried_forward_lab_tests) ? appt.carried_forward_lab_tests : []
+    );
+    setSelectedCatalogLabId("");
+
     if (appt.status !== "IN_CONSULTATION" && appt.status !== "COMPLETED") {
       try {
         await apiClient(`/appointments/${appt.id}/status`, {
@@ -411,8 +613,8 @@ export default function DoctorDashboard() {
 
   // Medicine items handlers
   const addMedicineRow = () => {
-    setMedicines([
-      ...medicines,
+    setMedicines((prev) => [
+      ...prev,
       {
         medicine_name: "",
         dosage: "1 Tablet",
@@ -425,13 +627,13 @@ export default function DoctorDashboard() {
   };
 
   const removeMedicineRow = (index: number) => {
-    setMedicines(medicines.filter((_, i) => i !== index));
+    setMedicines((prev) => prev.filter((_, i) => i !== index));
   };
 
   const updateMedicine = (index: number, field: keyof MedicationItem, val: string) => {
-    const updated = [...medicines];
-    updated[index] = { ...updated[index], [field]: val };
-    setMedicines(updated);
+    setMedicines((prev) =>
+      prev.map((row, idx) => (idx === index ? { ...row, [field]: val } : row))
+    );
   };
 
   // Save Consultation & Digital Prescription
@@ -467,14 +669,20 @@ export default function DoctorDashboard() {
             meal_timing: m.meal_timing || "AFTER_MEAL",
             instructions: m.instructions || "",
           })),
+        lab_tests: orderedLabTests.map((lt) => ({
+          lab_test_id: lt.lab_test_id || null,
+          test_name: lt.test_name,
+          test_code: lt.test_code || null,
+          fee_bdt: Number(lt.fee_bdt || 0),
+          notes: lt.notes || null,
+        })),
       };
 
-      const result = await apiClient<any>("/prescriptions/consultation", {
+      const result = await apiClient<ConsultationResponse>("/prescriptions/consultation", {
         method: "POST",
         body: JSON.stringify(payload),
       });
 
-      // If doctor selected a specific hospital unit, assign it to patient
       if (selectedUnitId && selectedAppointment.patient_id) {
         try {
           await apiClient(`/units/${selectedUnitId}/assign`, {
@@ -491,7 +699,6 @@ export default function DoctorDashboard() {
         }
       }
 
-      // Invalidate queries
       queryClient.invalidateQueries({ queryKey: ["doctor-appointments"] });
       queryClient.invalidateQueries({ queryKey: ["doctor-live-queue"] });
       queryClient.invalidateQueries({ queryKey: ["prescriptions-list"] });
@@ -504,51 +711,68 @@ export default function DoctorDashboard() {
         rxId: result.id,
       });
 
-      // Auto-dismiss banner after 8s
       setTimeout(() => setSuccessBanner(null), 8000);
-    } catch (err: any) {
-      alert(`Error saving treatment: ${err.message || "Failed to submit prescription"}`);
+    } catch (err: unknown) {
+      alert(`Error saving treatment: ${getErrorMessage(err, "Failed to submit prescription")}`);
     } finally {
       setIsSaving(false);
     }
   };
 
-  // Filtered Appointments based on the 4 restructured tabs: TODAY, CHECKED_IN, COMPLETED, UPCOMING
-  const filteredAppointments = allAppointments.filter((appt) => {
-    if (!appt.start_time) return false;
-    const isToday = appt.start_time.startsWith(todayDateStr) || appt.start_time.split("T")[0] === todayDateStr;
-    const isPast = new Date(appt.start_time).getTime() < new Date(`${todayDateStr}T00:00:00`).getTime();
+  // Filtered Appointments based on the 4 tabs
+  const filteredAppointments = allAppointments
+    .filter((appt) => {
+      if (!appt.start_time) return false;
+      const isToday =
+        appt.start_time.startsWith(todayDateStr) || appt.start_time.split("T")[0] === todayDateStr;
+      const isPast =
+        new Date(appt.start_time).getTime() < new Date(`${todayDateStr}T00:00:00`).getTime();
 
-    // Tab filter
-    if (activeTab === "TODAY") {
-      if (!isToday) return false;
-    } else if (activeTab === "CHECKED_IN") {
-      if (!isToday || appt.status !== "CHECKED_IN") return false;
-    } else if (activeTab === "COMPLETED") {
-      if (appt.status !== "COMPLETED") return false;
-      if (!isToday && todayCompleted.length > 0) return false;
-    } else if (activeTab === "UPCOMING") {
-      if (isPast || isToday || appt.status === "COMPLETED" || appt.status === "CANCELLED" || appt.status === "NO_SHOW") return false;
-    }
+      if (activeTab === "TODAY") {
+        if (!isToday) return false;
+      } else if (activeTab === "CHECKED_IN") {
+        if (!isToday || appt.status !== "CHECKED_IN") return false;
+      } else if (activeTab === "COMPLETED") {
+        if (appt.status !== "COMPLETED") return false;
+        if (!isToday && todayCompleted.length > 0) return false;
+      } else if (activeTab === "UPCOMING") {
+        if (
+          isPast ||
+          isToday ||
+          appt.status === "COMPLETED" ||
+          appt.status === "CANCELLED" ||
+          appt.status === "NO_SHOW"
+        )
+          return false;
+      }
 
-    // Search filter
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const pName = (appt.patient_name || `${appt.patient?.first_name || ""} ${appt.patient?.last_name || ""}`).toLowerCase();
-      const pMrn = (appt.patient_mrn || appt.patient?.mrn || "").toLowerCase();
-      const pPhone = (appt.patient_phone || appt.patient?.phone || "").toLowerCase();
-      const reason = (appt.reason_for_visit || "").toLowerCase();
-      const num = (appt.appointment_number || "").toLowerCase();
-      return pName.includes(q) || pMrn.includes(q) || pPhone.includes(q) || reason.includes(q) || num.includes(q);
-    }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const pName = (
+          appt.patient_name ||
+          `${appt.patient?.first_name || ""} ${appt.patient?.last_name || ""}`
+        ).toLowerCase();
+        const pMrn = (appt.patient_mrn || appt.patient?.mrn || "").toLowerCase();
+        const pPhone = (appt.patient_phone || appt.patient?.phone || "").toLowerCase();
+        const reason = (appt.reason_for_visit || "").toLowerCase();
+        const num = (appt.appointment_number || "").toLowerCase();
+        return (
+          pName.includes(q) ||
+          pMrn.includes(q) ||
+          pPhone.includes(q) ||
+          reason.includes(q) ||
+          num.includes(q)
+        );
+      }
 
-    return true;
-  }).sort((a, b) => {
-    if (activeTab === "COMPLETED") {
-      return new Date(b.start_time).getTime() - new Date(a.start_time).getTime();
-    }
-    return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
-  });
+      return true;
+    })
+    .sort((a, b) => {
+      if (activeTab === "COMPLETED") {
+        return new Date(b.start_time).getTime() - new Date(a.start_time).getTime();
+      }
+      return new Date(a.start_time).getTime() - new Date(b.start_time).getTime();
+    });
 
   return (
     <div className="space-y-6">
@@ -561,7 +785,9 @@ export default function DoctorDashboard() {
               <p className="text-sm font-semibold">{successBanner.message}</p>
               {successBanner.rxCode && (
                 <p className="text-xs text-emerald-700">
-                  Prescription Code: <span className="font-mono font-bold">{successBanner.rxCode}</span> (Digital RX visible in patient portal)
+                  Prescription Code:{" "}
+                  <span className="font-mono font-bold">{successBanner.rxCode}</span> (Digital RX
+                  visible in patient portal)
                 </p>
               )}
             </div>
@@ -570,10 +796,7 @@ export default function DoctorDashboard() {
             {successBanner.rxId && (
               <button
                 type="button"
-                onClick={() => {
-                  const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
-                  window.open(`/api/v1/prescriptions/${successBanner.rxId}/print-html?token=${token || ""}`, "_blank");
-                }}
+                onClick={() => printPrescriptionDirect(successBanner.rxId!)}
                 className="px-3 py-1 bg-white hover:bg-emerald-50 text-emerald-800 border border-emerald-300 rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1 transition cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -597,14 +820,17 @@ export default function DoctorDashboard() {
       )}
 
       {/* Welcome Banner */}
-      <div className="bg-gradient-to-r from-emerald-800 to-slate-900 rounded-2xl p-6 text-white shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-[#0B192C] via-slate-900 to-emerald-950 rounded-3xl p-6 text-white shadow-[0_10px_30px_-8px_rgba(11,25,44,0.35)] border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
             Clinical Practice Portal
           </span>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight mt-1">Doctor Consultation Workspace</h1>
-          <p className="text-sm text-slate-200 mt-1">
-            Review appointments, record vitals, write electronic prescriptions, and assign hospital wards/cabins in real-time.
+          <h1 className="!text-white text-2xl sm:text-3xl font-extrabold tracking-tight mt-2">
+            Doctor Consultation Workspace
+          </h1>
+          <p className="text-sm text-slate-200 mt-1.5 leading-relaxed max-w-2xl">
+            Review appointments, record vitals, write electronic prescriptions, and assign hospital
+            wards/cabins in real-time.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -633,9 +859,16 @@ export default function DoctorDashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Waiting in Queue</span>
-            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{todayActive.length}</div>
-            <p className="text-[11px] text-slate-500 mt-0.5">{todayCheckedIn.length} checked-in ready, {todayActive.length - todayCheckedIn.length} scheduled</p>
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Waiting in Queue
+            </span>
+            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
+              {todayActive.length}
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              {todayCheckedIn.length} checked-in ready, {todayActive.length - todayCheckedIn.length}{" "}
+              scheduled
+            </p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/60">
             <Clock className="w-6 h-6" />
@@ -644,8 +877,12 @@ export default function DoctorDashboard() {
 
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Consulted Today</span>
-            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{todayCompleted.length}</div>
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Consulted Today
+            </span>
+            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
+              {todayCompleted.length}
+            </div>
             <p className="text-[11px] text-slate-500 mt-0.5">Completed consultations</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/60">
@@ -655,8 +892,12 @@ export default function DoctorDashboard() {
 
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Today</span>
-            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{todayAppointments.length}</div>
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Total Today
+            </span>
+            <div className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
+              {todayAppointments.length}
+            </div>
             <p className="text-[11px] text-slate-500 mt-0.5">Booked for today</p>
           </div>
           <div className="w-12 h-12 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center border border-emerald-100/60">
@@ -721,6 +962,12 @@ export default function DoctorDashboard() {
                     {heroPatient.serial_code}
                   </span>
                 )}
+                {heroPatient.is_referral && (
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-800 bg-indigo-100 border border-indigo-300 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1 shadow-2xs">
+                    <Share2 className="w-3 h-3 text-indigo-600" />
+                    {heroPatient.patient_condition_badge || "REFERRED PATIENT"}
+                  </span>
+                )}
                 <span className="text-xs font-mono bg-white border border-slate-200 text-slate-700 px-2 py-0.5 rounded">
                   MRN: {heroPatient.patient_mrn || heroPatient.patient?.mrn || "N/A"}
                 </span>
@@ -747,35 +994,64 @@ export default function DoctorDashboard() {
                 <button
                   type="button"
                   onClick={() =>
-                    openPatientProfile(heroPatient.patient_id || heroPatient.patient_mrn, {
-                      name: heroPatient.patient_name || heroPatient.patient?.first_name,
-                      mrn: heroPatient.patient_mrn || heroPatient.patient?.mrn,
-                      phone: heroPatient.patient_phone || heroPatient.patient?.phone,
-                      gender: heroPatient.patient_gender || heroPatient.patient?.gender,
-                      age: heroPatient.patient_age,
+                    openPatientProfile(heroPatient!.patient_id || heroPatient!.patient_mrn, {
+                      name: heroPatient!.patient_name || heroPatient!.patient?.first_name,
+                      mrn: heroPatient!.patient_mrn || heroPatient!.patient?.mrn,
+                      phone: heroPatient!.patient_phone || heroPatient!.patient?.phone,
+                      gender: heroPatient!.patient_gender || heroPatient!.patient?.gender,
                     })
                   }
                   className="hover:text-emerald-700 hover:underline text-left cursor-pointer"
                 >
-                  {heroPatient.patient_name || `${heroPatient.patient?.first_name || ""} ${heroPatient.patient?.last_name || ""}`.trim() || "Patient"}
+                  {heroPatient.patient_name ||
+                    `${heroPatient.patient?.first_name || ""} ${heroPatient.patient?.last_name || ""}`.trim() ||
+                    "Patient"}
                 </button>
               </h3>
+
+              {heroPatient.is_referral && (
+                <div className="px-3 py-2 rounded-xl bg-indigo-50/90 border border-indigo-200 text-xs text-indigo-900 flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-bold inline-flex items-center gap-1">
+                    <Share2 className="w-3.5 h-3.5 text-indigo-600" />
+                    Referred by {heroPatient.referred_by_doctor_name || "Referring Doctor"}
+                  </span>
+                  {heroPatient.referral_reason && (
+                    <span className="text-indigo-800">• Note: {heroPatient.referral_reason}</span>
+                  )}
+                  {((heroPatient.carried_forward_medications?.length || 0) > 0 ||
+                    (heroPatient.carried_forward_lab_tests?.length || 0) > 0) && (
+                    <span className="text-[11px] font-semibold bg-white px-2 py-0.5 rounded-md border border-indigo-200 text-indigo-700">
+                      Handover: {heroPatient.carried_forward_medications?.length || 0} Rx Med(s),{" "}
+                      {heroPatient.carried_forward_lab_tests?.length || 0} Lab Test(s)
+                    </span>
+                  )}
+                </div>
+              )}
 
               <p className="text-xs text-slate-600 flex flex-wrap items-center gap-2">
                 {heroPatient.patient_age && (
                   <>
-                    <span>Age: <strong>{heroPatient.patient_age} yrs</strong></span>
+                    <span>
+                      Age: <strong>{heroPatient.patient_age} yrs</strong>
+                    </span>
                     <span>•</span>
                   </>
                 )}
-                <span>Gender: <strong>{heroPatient.patient_gender || heroPatient.patient?.gender || "N/A"}</strong></span>
+                <span>
+                  Gender:{" "}
+                  <strong>{heroPatient.patient_gender || heroPatient.patient?.gender || "N/A"}</strong>
+                </span>
                 <span>•</span>
-                <span>Phone: <strong>{heroPatient.patient_phone || heroPatient.patient?.phone || "N/A"}</strong></span>
+                <span>
+                  Phone:{" "}
+                  <strong>{heroPatient.patient_phone || heroPatient.patient?.phone || "N/A"}</strong>
+                </span>
               </p>
 
               {heroPatient.reason_for_visit && (
                 <p className="text-xs text-slate-700 bg-white/80 border border-slate-200/80 px-3 py-1.5 rounded-lg inline-block mt-0.5">
-                  <span className="font-semibold text-slate-900">Reason / Complaint:</span> {heroPatient.reason_for_visit}
+                  <span className="font-semibold text-slate-900">Reason / Complaint:</span>{" "}
+                  {heroPatient.reason_for_visit}
                 </p>
               )}
             </div>
@@ -787,7 +1063,8 @@ export default function DoctorDashboard() {
                     onClick={() => openConsultation(heroPatient!)}
                     className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl shadow-sm flex items-center gap-2 transition cursor-pointer"
                   >
-                    <Stethoscope className="w-4 h-4" /> Continue Consultation &amp; Prescription <ArrowRight className="w-4 h-4" />
+                    <Stethoscope className="w-4 h-4" /> Continue Consultation &amp; Prescription{" "}
+                    <ArrowRight className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
@@ -805,7 +1082,8 @@ export default function DoctorDashboard() {
                     className="px-4 py-2.5 bg-slate-200 text-slate-500 text-xs font-bold rounded-xl cursor-not-allowed flex items-center gap-2 border border-slate-300"
                     title={`Locked until ${formatBookedSlot(heroPatient.start_time)}`}
                   >
-                    <Lock className="w-4 h-4 text-slate-400" /> {getLockBadgeText(heroPatient.start_time)}
+                    <Lock className="w-4 h-4 text-slate-400" />{" "}
+                    {getLockBadgeText(heroPatient.start_time)}
                   </button>
                   <button
                     type="button"
@@ -848,678 +1126,96 @@ export default function DoctorDashboard() {
           <div className="py-10 text-center text-slate-400 text-sm space-y-1">
             <CheckCircle className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-80" />
             <p className="font-semibold text-slate-700">All consultations for today are complete</p>
-            <p className="text-xs text-slate-500">OPD queue is clear. New incoming bookings will appear automatically.</p>
-          </div>
-        )}
-      </div>
-
-      {/* Appointments Queue Table */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {/* Table Header & Controls */}
-        <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
-              <Users className="w-5 h-5 text-emerald-600" />
-              Today's & Upcoming Patient Queue
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Review and consult patients assigned to your schedule
+            <p className="text-xs text-slate-500">
+              OPD queue is clear. New incoming bookings will appear automatically.
             </p>
           </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Search Box */}
-            <div className="relative min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search patient, MRN, phone..."
-                className="w-full pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
-            </div>
-
-            {/* Filter Tabs */}
-            <div className="flex items-center bg-slate-100 p-1 rounded-lg text-xs font-medium text-slate-600">
-              <button
-                onClick={() => setActiveTab("TODAY")}
-                className={`px-3 py-1 rounded-md transition ${
-                  activeTab === "TODAY" ? "bg-white text-emerald-600 shadow-xs font-semibold" : "hover:text-slate-900"
-                }`}
-              >
-                Today ({todayAppointments.length})
-              </button>
-              <button
-                onClick={() => setActiveTab("CHECKED_IN")}
-                className={`px-3 py-1 rounded-md transition ${
-                  activeTab === "CHECKED_IN" ? "bg-white text-emerald-600 shadow-xs font-semibold" : "hover:text-slate-900"
-                }`}
-              >
-                Checked-In ({todayCheckedIn.length})
-              </button>
-              <button
-                onClick={() => setActiveTab("COMPLETED")}
-                className={`px-3 py-1 rounded-md transition ${
-                  activeTab === "COMPLETED" ? "bg-white text-emerald-600 shadow-xs font-semibold" : "hover:text-slate-900"
-                }`}
-              >
-                Completed ({todayCompleted.length})
-              </button>
-              <button
-                onClick={() => setActiveTab("UPCOMING")}
-                className={`px-3 py-1 rounded-md transition ${
-                  activeTab === "UPCOMING" ? "bg-white text-emerald-600 shadow-xs font-semibold" : "hover:text-slate-900"
-                }`}
-              >
-                Upcoming / All ({upcomingAppointments.length})
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Table Content */}
-        {isLoading ? (
-          <div className="py-12 text-center text-slate-400 text-sm">Loading appointment queue...</div>
-        ) : filteredAppointments.length === 0 ? (
-          <div className="py-12 text-center text-slate-400 text-sm">
-            No appointments match the selected filter.
-          </div>
-        ) : (
-          <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
-            <table className="min-w-[750px] w-full text-left text-xs text-slate-600">
-              <thead className="bg-slate-50/75 border-b border-slate-100 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                <tr>
-                  <th className="py-3 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Patient Information</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Schedule / Slot</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Reason / Complaint</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredAppointments.map((appt) => {
-                  const pName = appt.patient_name || `${appt.patient?.first_name || ""} ${appt.patient?.last_name || ""}`.trim() || "Patient";
-                  const initials = pName.split(" ").filter(Boolean).map((w: string) => w[0]).slice(0, 2).join("").toUpperCase() || "P";
-                  const slotDate = new Date(appt.start_time);
-                  const isToday = appt.start_time?.startsWith(todayStr);
-
-                  return (
-                    <tr key={appt.id} className="hover:bg-slate-50/60 transition">
-                      <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-xs uppercase flex-shrink-0">
-                            {initials}
-                          </div>
-                          <div>
-                            <div className="font-semibold text-slate-900 text-sm flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openPatientProfile(appt.patient_id || appt.patient_mrn, {
-                                    name: pName,
-                                    mrn: appt.patient_mrn || appt.patient?.mrn,
-                                    phone: appt.patient_phone || appt.patient?.phone,
-                                    gender: appt.patient_gender || appt.patient?.gender,
-                                    age: appt.patient_age,
-                                  })
-                                }
-                                className="hover:text-emerald-700 hover:underline text-left cursor-pointer"
-                              >
-                                {pName}
-                              </button>
-                              {appt.serial_code && (
-                                <span className="font-mono text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-1.5 py-0.2 rounded-full">
-                                  {appt.serial_code}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-500 flex items-center gap-2 mt-0.5">
-                              <span className="font-mono bg-slate-100 px-1.5 py-0.2 rounded text-slate-700">
-                                {appt.patient_mrn || appt.patient?.mrn || "MRN-N/A"}
-                              </span>
-                              <span>•</span>
-                              <span>{appt.patient_gender || appt.patient?.gender || "Unknown"}</span>
-                              {appt.patient_age && (
-                                <>
-                                  <span>•</span>
-                                  <span>{appt.patient_age} yrs</span>
-                                </>
-                              )}
-                              <span>•</span>
-                              <span>{appt.patient_phone || appt.patient?.phone || "No phone"}</span>
-                            </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{formatBookedSlot(appt.start_time)}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
-                          {isToday ? (
-                            <span className="text-emerald-700 font-medium bg-emerald-50 px-1.5 py-0.5 rounded">Today's Appointment</span>
-                          ) : (
-                            <span>Scheduled Slot</span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 max-w-[200px] truncate">
-                        <span className="text-slate-700">{appt.reason_for_visit || "General Checkup"}</span>
-                        <div className="text-[10px] text-slate-400 font-mono mt-0.5">{appt.appointment_number}</div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        {appt.status === "IN_CONSULTATION" ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-ping"></span>
-                            In Consultation
-                          </span>
-                        ) : appt.status === "CHECKED_IN" ? (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
-                            Checked-In
-                          </span>
-                        ) : appt.status === "COMPLETED" ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
-                            <CheckCircle className="w-3 h-3 text-emerald-600" /> Consulted
-                          </span>
-                        ) : appt.status === "CANCELLED" ? (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-red-100 text-red-700">
-                            Cancelled
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
-                            Scheduled
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-4 text-right">
-                        {appt.status === "COMPLETED" ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openPrescriptionModalForAppt(appt)}
-                              className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold rounded-lg text-xs border border-emerald-200 transition inline-flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                              title="View &amp; Print Official Hospital Prescription PDF"
-                            >
-                              <FileText className="w-3.5 h-3.5 text-emerald-600" /> View / Print Prescription PDF
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openClinicalSummary(appt)}
-                              className="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold rounded-lg text-xs transition inline-flex items-center gap-1.5 cursor-pointer"
-                              title="View Clinical Summary"
-                            >
-                              <Activity className="w-3.5 h-3.5 text-slate-500" /> Clinical Summary
-                            </button>
-                          </div>
-                        ) : appt.status === "CANCELLED" ? (
-                          <span className="px-3 py-1 text-slate-400 font-medium text-xs italic">
-                            Cancelled {appt.cancellation_reason ? `(${appt.cancellation_reason})` : ""}
-                          </span>
-                        ) : isSlotLocked(appt.start_time, appt.status) ? (
-                          <div className="inline-flex items-center gap-2">
-                            {appt.status === "SCHEDULED" && (
-                              <button
-                                type="button"
-                                onClick={() => handleCheckIn(appt)}
-                                className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                title="Mark patient arrived &amp; checked-in at reception"
-                              >
-                                <UserCheck className="w-3.5 h-3.5 text-sky-600" /> Check In
-                              </button>
-                            )}
-                            <span
-                              className="px-2.5 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-not-allowed"
-                              title={`Slot is locked until scheduled time: ${formatBookedSlot(appt.start_time)}`}
-                            >
-                              <Lock className="w-3 h-3 text-amber-700" /> {getLockBadgeText(appt.start_time)}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => openSlotManagement(appt)}
-                              className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 font-semibold rounded-lg text-xs border border-sky-200 transition inline-flex items-center gap-1 cursor-pointer"
-                              title="Reschedule to now or swap patient"
-                            >
-                              <ArrowUpDown className="w-3 h-3" /> Slot / Swap
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-2">
-                            {appt.status === "SCHEDULED" && (
-                              <button
-                                type="button"
-                                onClick={() => handleCheckIn(appt)}
-                                className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                title="Mark patient arrived &amp; checked-in at reception"
-                              >
-                                <UserCheck className="w-3.5 h-3.5 text-sky-600" /> Check In
-                              </button>
-                            )}
-                            <button
-                              onClick={() => openConsultation(appt)}
-                              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-xs shadow-xs transition inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <Stethoscope className="w-3.5 h-3.5" /> Consult &amp; Write Treatment
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openSlotManagement(appt)}
-                              className="p-1.5 text-slate-400 hover:text-sky-600 hover:bg-slate-100 rounded-lg transition cursor-pointer"
-                              title="Manage Slot / Swap"
-                            >
-                              <ArrowUpDown className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
         )}
       </div>
 
-      {/* Interactive "Write Treatment & Return to Patient" Modal */}
-      {isConsultModalOpen && selectedAppointment && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-[94vw] max-w-4xl max-h-[88vh] flex flex-col border border-slate-200 overflow-hidden my-auto animate-fadeIn">
-            {/* Modal Header */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-800 to-slate-900 text-white flex items-center justify-between shrink-0">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                    Clinical Encounter & Prescription
-                  </span>
-                  <span className="bg-emerald-500/20 text-emerald-200 px-2 py-0.5 rounded text-[11px] font-mono">
-                    {selectedAppointment.appointment_number}
-                  </span>
-                </div>
-                <h3 className="text-lg font-bold mt-1">
-                  Patient: {selectedAppointment.patient_name || `${selectedAppointment.patient?.first_name || ""} ${selectedAppointment.patient?.last_name || ""}`.trim() || "Patient"}
-                </h3>
-                <div className="text-xs text-slate-300 flex flex-wrap items-center gap-2 mt-1">
-                  <span className="bg-white/10 px-2 py-0.5 rounded text-white font-medium flex items-center gap-1">
-                    <Calendar className="w-3.5 h-3.5 text-emerald-300" />
-                    Booked Slot: {formatBookedSlot(selectedAppointment.start_time)}
-                  </span>
-                  <span>•</span>
-                  <span>MRN: {selectedAppointment.patient_mrn || selectedAppointment.patient?.mrn || "N/A"}</span>
-                  <span>•</span>
-                  <span>Age: {selectedAppointment.patient_age || "N/A"}</span>
-                  <span>•</span>
-                  <span>Gender: {selectedAppointment.patient_gender || selectedAppointment.patient?.gender || "N/A"}</span>
-                  <span>•</span>
-                  <span>Phone: {selectedAppointment.patient_phone || selectedAppointment.patient?.phone || "N/A"}</span>
-                </div>
-              </div>
+      {/* Appointments Queue Table (Extracted Component) */}
+      <DoctorQueuePanel
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        isLoading={isLoading}
+        filteredAppointments={filteredAppointments}
+        todayCount={todayAppointments.length}
+        checkedInCount={todayCheckedIn.length}
+        completedCount={todayCompleted.length}
+        upcomingCount={upcomingAppointments.length}
+        todayStr={todayStr}
+        formatBookedSlot={formatBookedSlot}
+        isSlotLocked={isSlotLocked}
+        getLockBadgeText={getLockBadgeText}
+        getHoursUntilVisit={getHoursUntilVisit}
+        onOpenPatientProfile={(idOrMrn, meta) => openPatientProfile(idOrMrn, meta)}
+        onCheckIn={handleCheckIn}
+        onOpenConsultation={openConsultation}
+        onOpenPrescriptionModal={openPrescriptionModalForAppt}
+        onOpenClinicalSummary={openClinicalSummary}
+        onOpenSlotManagement={openSlotManagement}
+        onOpenDoctorCancelModal={openDoctorCancelModal}
+      />
 
-              <button
-                onClick={() => setIsConsultModalOpen(false)}
-                className="p-2 text-slate-300 hover:text-white rounded-xl hover:bg-white/10 transition"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {/* Consultation & E-Rx Editor Modal (Extracted Component) */}
+      <ConsultationPrescriptionEditor
+        isOpen={isConsultModalOpen}
+        appointment={selectedAppointment}
+        isSaving={isSaving}
+        symptoms={symptoms}
+        onSymptomsChange={setSymptoms}
+        diagnosis={diagnosis}
+        onDiagnosisChange={setDiagnosis}
+        bedAssignment={bedAssignment}
+        onBedAssignmentChange={setBedAssignment}
+        selectedUnitId={selectedUnitId}
+        onSelectedUnitIdChange={setSelectedUnitId}
+        hospitalUnits={hospitalUnits}
+        bpSystolic={bpSystolic}
+        onBpSystolicChange={setBpSystolic}
+        bpDiastolic={bpDiastolic}
+        onBpDiastolicChange={setBpDiastolic}
+        pulse={pulse}
+        onPulseChange={setPulse}
+        temperature={temperature}
+        onTemperatureChange={setTemperature}
+        weightKg={weightKg}
+        onWeightKgChange={setWeightKg}
+        heightCm={heightCm}
+        onHeightCmChange={setHeightCm}
+        spo2={spo2}
+        onSpo2Change={setSpo2}
+        generalAdvice={generalAdvice}
+        onGeneralAdviceChange={setGeneralAdvice}
+        followUpDate={followUpDate}
+        onFollowUpDateChange={setFollowUpDate}
+        medicines={medicines}
+        onAddMedicine={addMedicineRow}
+        onRemoveMedicine={removeMedicineRow}
+        onUpdateMedicine={updateMedicine}
+        orderedLabTests={orderedLabTests}
+        onAddLabTest={(item) => setOrderedLabTests((prev) => [...prev, item])}
+        onRemoveLabTest={(idx) =>
+          setOrderedLabTests((prev) => prev.filter((_, i) => i !== idx))
+        }
+        labCatalog={labCatalog}
+        selectedCatalogLabId={selectedCatalogLabId}
+        onSelectCatalogLabId={setSelectedCatalogLabId}
+        formatBookedSlot={formatBookedSlot}
+        onClose={() => setIsConsultModalOpen(false)}
+        onOpenRefer={() => {
+          setIsConsultModalOpen(false);
+          setIsReferModalOpen(true);
+        }}
+        onSubmit={handleSaveAndReturn}
+      />
 
-            {/* Modal Body / Form */}
-            <form onSubmit={handleSaveAndReturn} className="flex-1 overflow-y-auto p-6 space-y-6">
-              {/* Section 1: Vitals Signs */}
-              <div className="space-y-3">
-                <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                  <Activity className="w-4 h-4 text-emerald-600" /> Patient Vitals Recorded
-                </h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3">
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">BP Systolic</label>
-                    <input
-                      type="number"
-                      value={bpSystolic}
-                      onChange={(e) => setBpSystolic(e.target.value)}
-                      placeholder="120"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">BP Diastolic</label>
-                    <input
-                      type="number"
-                      value={bpDiastolic}
-                      onChange={(e) => setBpDiastolic(e.target.value)}
-                      placeholder="80"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">Pulse (bpm)</label>
-                    <input
-                      type="number"
-                      value={pulse}
-                      onChange={(e) => setPulse(e.target.value)}
-                      placeholder="72"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">Temp (°F)</label>
-                    <input
-                      type="text"
-                      value={temperature}
-                      onChange={(e) => setTemperature(e.target.value)}
-                      placeholder="98.6"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">Weight (kg)</label>
-                    <input
-                      type="number"
-                      value={weightKg}
-                      onChange={(e) => setWeightKg(e.target.value)}
-                      placeholder="68"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">Height (cm)</label>
-                    <input
-                      type="number"
-                      value={heightCm}
-                      onChange={(e) => setHeightCm(e.target.value)}
-                      placeholder="170"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] font-medium text-slate-600">SpO2 (%)</label>
-                    <input
-                      type="number"
-                      value={spo2}
-                      onChange={(e) => setSpo2(e.target.value)}
-                      placeholder="98"
-                      className="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Clinical Symptoms & Diagnosis */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Symptoms / Chief Complaints
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={symptoms}
-                    onChange={(e) => setSymptoms(e.target.value)}
-                    placeholder="e.g. Mild fever, dry cough for 3 days, headache"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Clinical Diagnosis / Assessment <span className="text-rose-500">*</span>
-                  </label>
-                  <textarea
-                    rows={2}
-                    required
-                    value={diagnosis}
-                    onChange={(e) => setDiagnosis(e.target.value)}
-                    placeholder="e.g. Acute Viral Upper Respiratory Infection, Mild Hypertension"
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-              </div>
-
-              {/* Section 3: Facility / Bed / Admission Selector */}
-              <div className="space-y-3 p-4 bg-slate-50/80 rounded-2xl border border-slate-200">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                    Patient Disposition & Facility Assignment
-                  </label>
-                  <Link
-                    href="/dashboard/units"
-                    target="_blank"
-                    className="text-xs font-semibold text-emerald-600 hover:text-emerald-700 flex items-center gap-1 transition"
-                  >
-                    <Bed className="w-3.5 h-3.5" />
-                    <span>View Ward Layout Grid (Free/Booked) ↗</span>
-                  </Link>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  {[
-                    { key: "OPD", label: "Outpatient (OPD)", icon: "🩺", desc: "Discharge & Home Treatment" },
-                    { key: "BED", label: "General Ward Bed", icon: "🛏️", desc: "Standard Ward Admission" },
-                    { key: "CABIN", label: "Private Cabin", icon: "🚪", desc: "Single / Deluxe Room" },
-                    { key: "ICU", label: "Intensive Care (ICU)", icon: "🚨", desc: "Critical Monitoring" },
-                    { key: "CCU", label: "Coronary Care (CCU)", icon: "💓", desc: "Cardiac Special Unit" },
-                  ].map((fac) => (
-                    <button
-                      key={fac.key}
-                      type="button"
-                      onClick={() => {
-                        setBedAssignment(fac.key as any);
-                        if (fac.key === "OPD") setSelectedUnitId("");
-                      }}
-                      className={`p-3 rounded-xl border text-left transition flex flex-col justify-between ${
-                        bedAssignment === fac.key
-                          ? "bg-emerald-50 border-emerald-600 text-emerald-900 ring-2 ring-emerald-500/30"
-                          : "bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
-                      }`}
-                    >
-                      <div className="text-xl mb-1">{fac.icon}</div>
-                      <div>
-                        <div className="text-xs font-bold">{fac.label}</div>
-                        <div className="text-[10px] text-slate-500 mt-0.5">{fac.desc}</div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {bedAssignment !== "OPD" && (
-                  <div className="pt-2 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="flex-1">
-                      <label className="font-semibold text-slate-700 block mb-1">
-                        Select Specific Available ({bedAssignment}) Unit:
-                      </label>
-                      <select
-                        value={selectedUnitId}
-                        onChange={(e) => setSelectedUnitId(e.target.value)}
-                        className="w-full p-2 bg-white border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-emerald-500 font-medium"
-                      >
-                        <option value="">-- Auto / Any Available {bedAssignment} --</option>
-                        {hospitalUnits
-                          .filter((u) => {
-                            const cat = (u.category || "").toLowerCase();
-                            const b = bedAssignment.toLowerCase();
-                            if (b === "bed") return cat.includes("bed");
-                            if (b === "cabin") return cat.includes("cabin");
-                            if (b === "icu") return cat.includes("icu");
-                            if (b === "ccu") return cat.includes("ccu");
-                            return true;
-                          })
-                          .map((u) => (
-                            <option
-                              key={u.id}
-                              value={u.id}
-                              disabled={u.status === "BOOKED"}
-                            >
-                              {u.unit_code} - {u.unit_name} ({u.floor || "1st Floor"}) | ৳ {Number(u.daily_price).toLocaleString()}/day {u.status === "BOOKED" ? "[BOOKED]" : "[FREE]"}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Section 4: Dynamic Medicines / Prescription Builder */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                    <FileText className="w-4 h-4 text-emerald-600" /> Prescribed Medications (E-Rx)
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={addMedicineRow}
-                    className="px-3 py-1 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded-lg text-xs font-semibold flex items-center gap-1 transition"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Medicine
-                  </button>
-                </div>
-
-                {medicines.length === 0 ? (
-                  <div className="p-6 border border-dashed border-slate-300 rounded-xl text-center bg-slate-50 space-y-2">
-                    <p className="text-xs font-semibold text-slate-600">
-                      No medications prescribed — General clinical advice &amp; follow-up only
-                    </p>
-                    <button
-                      type="button"
-                      onClick={addMedicineRow}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Add Medicine
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5">
-                    {medicines.map((med, idx) => (
-                      <div
-                        key={idx}
-                        className="p-3 bg-slate-50 border border-slate-200 rounded-xl grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
-                      >
-                        <div className="md:col-span-4">
-                          <label className="text-[10px] font-semibold text-slate-500">Medicine Name & Strength</label>
-                          <input
-                            type="text"
-                            value={med.medicine_name}
-                            onChange={(e) => updateMedicine(idx, "medicine_name", e.target.value)}
-                            placeholder="e.g. Tab. Azithromycin 500mg"
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800"
-                          />
-                        </div>
-                        <div className="md:col-span-2">
-                          <label className="text-[10px] font-semibold text-slate-500">Dosage</label>
-                          <input
-                            type="text"
-                            value={med.dosage}
-                            onChange={(e) => updateMedicine(idx, "dosage", e.target.value)}
-                            placeholder="1 Tablet"
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800"
-                          />
-                        </div>
-                        <div className="md:col-span-2">
-                          <label className="text-[10px] font-semibold text-slate-500">Frequency</label>
-                          <input
-                            type="text"
-                            value={med.frequency}
-                            onChange={(e) => updateMedicine(idx, "frequency", e.target.value)}
-                            placeholder="1-0-1"
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800"
-                          />
-                        </div>
-                        <div className="md:col-span-2">
-                          <label className="text-[10px] font-semibold text-slate-500">Duration</label>
-                          <input
-                            type="text"
-                            value={med.duration}
-                            onChange={(e) => updateMedicine(idx, "duration", e.target.value)}
-                            placeholder="5 Days"
-                            className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800"
-                          />
-                        </div>
-                        <div className="md:col-span-2 flex items-center gap-2">
-                          <div className="flex-1">
-                            <label className="text-[10px] font-semibold text-slate-500">Meal Timing</label>
-                            <select
-                              value={med.meal_timing}
-                              onChange={(e) => updateMedicine(idx, "meal_timing", e.target.value as any)}
-                              className="w-full px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-800"
-                            >
-                              <option value="AFTER_MEAL">After Meal</option>
-                              <option value="BEFORE_MEAL">Before Meal</option>
-                              <option value="WITH_MEAL">With Meal</option>
-                              <option value="BEDTIME">Bedtime</option>
-                              <option value="EMPTY_STOMACH">Empty Stomach</option>
-                            </select>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeMedicineRow(idx)}
-                            title="Remove medicine"
-                            className="mt-4 p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded transition"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Section 5: General Advice & Follow-Up */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="md:col-span-2">
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">
-                    Special Advice & Instructions
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={generalAdvice}
-                    onChange={(e) => setGeneralAdvice(e.target.value)}
-                    placeholder="e.g. Rest for 3 days, drink plenty of fluids, avoid cold exposure."
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Follow-Up Date</label>
-                  <input
-                    type="date"
-                    value={followUpDate}
-                    onChange={(e) => setFollowUpDate(e.target.value)}
-                    className="w-full p-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                  <p className="text-[10px] text-slate-400 mt-1">Recommended checkup after course completion</p>
-                </div>
-              </div>
-
-              {/* Modal Footer Actions */}
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setIsConsultModalOpen(false)}
-                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSaving}
-                  className="px-6 py-2.5 bg-gradient-to-r from-emerald-600 to-emerald-600 hover:from-emerald-700 hover:to-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-500/20 flex items-center gap-2 transition disabled:opacity-50"
-                >
-                  {isSaving ? (
-                    "Finalizing & Saving..."
-                  ) : (
-                    <>
-                      <CheckCircle className="w-4 h-4" /> Save & Return to Patient
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
       {/* Manage Slot / Swap Modal */}
       {isSlotModalOpen && slotTargetAppointment && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden my-auto animate-fadeIn">
-            {/* Modal Header */}
             <div className="p-4 sm:p-5 bg-gradient-to-r from-sky-800 to-slate-900 text-white flex items-center justify-between">
               <div>
                 <div className="flex items-center gap-2">
@@ -1531,7 +1227,9 @@ export default function DoctorDashboard() {
                   </span>
                 </div>
                 <h3 className="text-base font-bold mt-1">
-                  {slotTargetAppointment.patient_name || `${slotTargetAppointment.patient?.first_name || ""} ${slotTargetAppointment.patient?.last_name || ""}`.trim() || "Patient"}
+                  {slotTargetAppointment.patient_name ||
+                    `${slotTargetAppointment.patient?.first_name || ""} ${slotTargetAppointment.patient?.last_name || ""}`.trim() ||
+                    "Patient"}
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-sky-300" />
@@ -1548,11 +1246,13 @@ export default function DoctorDashboard() {
               </button>
             </div>
 
-            {/* Mode Switch Tabs */}
             <div className="flex border-b border-slate-200 bg-slate-50 px-4 pt-3 gap-2">
               <button
                 type="button"
-                onClick={() => { setSlotActiveTab("RESCHEDULE"); setSlotActionFeedback(null); }}
+                onClick={() => {
+                  setSlotActiveTab("RESCHEDULE");
+                  setSlotActionFeedback(null);
+                }}
                 className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                   slotActiveTab === "RESCHEDULE"
                     ? "border-sky-600 text-sky-700 bg-white rounded-t-lg"
@@ -1563,7 +1263,10 @@ export default function DoctorDashboard() {
               </button>
               <button
                 type="button"
-                onClick={() => { setSlotActiveTab("SWAP"); setSlotActionFeedback(null); }}
+                onClick={() => {
+                  setSlotActiveTab("SWAP");
+                  setSlotActionFeedback(null);
+                }}
                 className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition flex items-center gap-1.5 ${
                   slotActiveTab === "SWAP"
                     ? "border-rose-600 text-rose-700 bg-white rounded-t-lg"
@@ -1574,6 +1277,29 @@ export default function DoctorDashboard() {
               </button>
             </div>
 
+            {slotTargetAppointment.status !== "COMPLETED" &&
+              slotTargetAppointment.status !== "IN_CONSULTATION" &&
+              slotTargetAppointment.status !== "CANCELLED" && (
+                <div className="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-slate-600 font-medium">
+                    5-Hour Advance Cancellation Policy:
+                  </span>
+                  {getHoursUntilVisit(slotTargetAppointment) >= 5 ? (
+                    <button
+                      type="button"
+                      onClick={() => openDoctorCancelModal(slotTargetAppointment)}
+                      className="px-3 py-1 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold text-xs inline-flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" /> Cancel Visit (80% Refund)
+                    </button>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold text-[11px] inline-flex items-center gap-1">
+                      <Lock className="w-3 h-3 text-amber-700" /> Cancel Locked (&lt; 5h before visit)
+                    </span>
+                  )}
+                </div>
+              )}
+
             {slotActionFeedback && (
               <div className="m-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1581,12 +1307,13 @@ export default function DoctorDashboard() {
               </div>
             )}
 
-            {/* Tab 1: Reschedule Slot */}
             {slotActiveTab === "RESCHEDULE" ? (
               <form onSubmit={handleRescheduleSubmit} className="p-5 space-y-4">
                 <div className="p-3.5 bg-sky-50/70 border border-sky-100 rounded-xl space-y-2">
                   <p className="text-xs text-sky-900 font-medium">
-                    Move this appointment to current time to <strong>unlock consultation immediately</strong>, or shift to a new appointment date &amp; time.
+                    Move this appointment to current time to{" "}
+                    <strong>unlock consultation immediately</strong>, or shift to a new appointment
+                    date &amp; time.
                   </p>
                   <button
                     type="button"
@@ -1599,7 +1326,9 @@ export default function DoctorDashboard() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">Appointment Date</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Appointment Date
+                    </label>
                     <input
                       type="date"
                       required
@@ -1609,7 +1338,9 @@ export default function DoctorDashboard() {
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-semibold text-slate-700 block mb-1">Start Time</label>
+                    <label className="text-xs font-semibold text-slate-700 block mb-1">
+                      Start Time
+                    </label>
                     <input
                       type="time"
                       required
@@ -1621,7 +1352,9 @@ export default function DoctorDashboard() {
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Reschedule Reason</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Reschedule Reason
+                  </label>
                   <input
                     type="text"
                     value={rescheduleReason}
@@ -1649,19 +1382,22 @@ export default function DoctorDashboard() {
                 </div>
               </form>
             ) : (
-              /* Tab 2: No-Show & Swap */
               <form onSubmit={handleNoShowSwapSubmit} className="p-5 space-y-4">
                 <div className="p-3.5 bg-rose-50/70 border border-rose-100 rounded-xl space-y-1">
                   <p className="text-xs text-rose-900 font-semibold">
                     Mark absent patient as No-Show &amp; swap another patient into this slot:
                   </p>
                   <p className="text-[11px] text-rose-700">
-                    Current patient ({slotTargetAppointment.patient_name || "Patient"}) will be marked as Cancelled (No-Show). The selected waiting patient will take over this exact time slot and unlock immediately.
+                    Current patient ({slotTargetAppointment.patient_name || "Patient"}) will be
+                    marked as Cancelled (No-Show). The selected waiting patient will take over this
+                    exact time slot and unlock immediately.
                   </p>
                 </div>
 
                 <div>
-                  <label className="text-xs font-semibold text-slate-700 block mb-1">Cancellation / No-Show Reason</label>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Cancellation / No-Show Reason
+                  </label>
                   <input
                     type="text"
                     value={noShowReason}
@@ -1684,11 +1420,14 @@ export default function DoctorDashboard() {
                       .filter(
                         (a) =>
                           a.id !== slotTargetAppointment.id &&
-                          (a.status === "SCHEDULED" || a.status === "PENDING" || a.status === "CHECKED_IN")
+                          (a.status === "SCHEDULED" ||
+                            a.status === "PENDING" ||
+                            a.status === "CHECKED_IN")
                       )
                       .map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.patient_name || a.patient?.first_name || "Patient"} ({a.patient_mrn || "MRN-N/A"}) - {formatBookedSlot(a.start_time)}
+                          {a.patient_name || a.patient?.first_name || "Patient"} (
+                          {a.patient_mrn || "MRN-N/A"}) - {formatBookedSlot(a.start_time)}
                         </option>
                       ))}
                   </select>
@@ -1716,246 +1455,20 @@ export default function DoctorDashboard() {
         </div>
       )}
 
-      {/* Official Hospital E-Rx Prescription PDF Modal */}
-      {isPrescriptionModalOpen && selectedPrescription && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-[94vw] max-w-4xl max-h-[92vh] flex flex-col border border-slate-200 overflow-hidden my-auto animate-fadeIn">
-            {/* Header / Actions Bar */}
-            <div className="p-4 sm:p-5 bg-gradient-to-r from-emerald-800 to-slate-900 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center border border-white/20">
-                  <FileText className="w-5 h-5 text-emerald-300" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-                      Official Electronic Prescription
-                    </span>
-                    <span className="text-xs font-mono font-bold bg-white/20 text-white px-2 py-0.5 rounded">
-                      {selectedPrescription.prescription_code}
-                    </span>
-                  </div>
-                  <h3 className="text-lg font-bold text-white mt-0.5">
-                    Hospital E-Rx Prescription Record
-                  </h3>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => printPrescriptionDirect(selectedPrescription.id)}
-                  className="px-3.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-800 rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5 text-emerald-700" /> Print A4 PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadPrescriptionPdf(selectedPrescription.id, selectedPrescription.prescription_code)}
-                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold shadow-xs flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> Download PDF
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsPrescriptionModalOpen(false)}
-                  className="p-1.5 text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition cursor-pointer"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Document Body (A4 Letterhead simulation) */}
-            <div className="p-6 sm:p-8 overflow-y-auto space-y-6 text-slate-800">
-              {/* Hospital Letterhead */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b-2 border-slate-200 gap-4">
-                <div className="flex items-center gap-3.5">
-                  {settings.logo_url ? (
-                    <img
-                      src={resolveImageUrl(settings.logo_url)}
-                      alt="Hospital Logo"
-                      className="h-12 w-auto max-w-[140px] object-contain rounded"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-xl bg-emerald-700 text-white flex items-center justify-center font-bold text-xl shadow-xs">
-                      MH
-                    </div>
-                  )}
-                  <div>
-                    <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                      {settings.hospital_name || "Metro Health Polyclinic"}
-                    </h2>
-                    <p className="text-xs text-slate-500">
-                      {settings.address || "House 42, Road 11, Block D, Banani, Dhaka-1213"} • Tel: {settings.phone_number || "+880 1711-000000"}
-                    </p>
-                    <p className="text-[11px] text-emerald-700 font-medium">
-                      Govt. Reg / DGHS Lic: {settings.dghs_license_number || "DGHS-2026-DH-84920"} • Emergency: 10666
-                    </p>
-                  </div>
-                </div>
-                <div className="text-left sm:text-right sm:border-l sm:border-slate-200 sm:pl-4">
-                  <div className="text-xs text-slate-500 uppercase tracking-wider font-semibold">Prescription Code</div>
-                  <div className="font-mono font-bold text-base text-emerald-800">{selectedPrescription.prescription_code}</div>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Date: {new Date(selectedPrescription.created_at || Date.now()).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-                  </div>
-                </div>
-              </div>
-
-              {/* Doctor Details & Prescription Info */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200/80">
-                <div>
-                  <div className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">Prescribing Physician</div>
-                  <div className="text-base font-bold text-slate-900 mt-0.5">
-                    {selectedPrescription.doctor_name || "Doctor"}
-                  </div>
-                  <div className="text-xs text-slate-600 mt-0.5">
-                    {selectedPrescription.doctor_specialization || "Clinical Specialist"}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                    Facility: {selectedPrescription.bed_assignment || "Outpatient Department (OPD)"}
-                  </div>
-                </div>
-                <div className="md:text-right border-t md:border-t-0 md:border-l border-slate-200 pt-3 md:pt-0 md:pl-4">
-                  <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Patient Identification</div>
-                  <div className="text-base font-bold text-slate-900 mt-0.5">
-                    {selectedPrescription.patient_name}
-                  </div>
-                  <div className="text-xs text-slate-600 mt-0.5 flex flex-wrap md:justify-end gap-2">
-                    <span className="font-mono font-semibold bg-white border border-slate-200 px-1.5 py-0.5 rounded text-[11px]">
-                      MRN: {selectedPrescription.patient_mrn}
-                    </span>
-                    {selectedPrescription.patient_age && <span>Age: {selectedPrescription.patient_age} yrs</span>}
-                    {selectedPrescription.patient_gender && <span>Gender: {selectedPrescription.patient_gender}</span>}
-                  </div>
-                  {selectedPrescription.patient_phone && (
-                    <div className="text-xs text-slate-500 mt-0.5">
-                      Phone: {selectedPrescription.patient_phone}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Diagnosis / Clinical Assessment */}
-              <div className="p-4 bg-emerald-50/50 border border-emerald-100 rounded-xl space-y-1">
-                <div className="text-xs font-bold text-emerald-800 uppercase tracking-wider flex items-center gap-1.5">
-                  <Activity className="w-4 h-4 text-emerald-700" /> Clinical Assessment &amp; Diagnosis
-                </div>
-                <p className="text-sm font-semibold text-slate-800">
-                  {selectedPrescription.diagnosis || "Clinical evaluation completed"}
-                </p>
-              </div>
-
-              {/* Prescribed Medications (E-Rx) */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between pb-1 border-b border-slate-200">
-                  <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <span className="text-base leading-none font-serif font-black text-emerald-700">℞</span> Prescribed Medications (E-Rx)
-                  </h4>
-                  <span className="text-xs text-slate-500">
-                    {selectedPrescription.items?.length || 0} items
-                  </span>
-                </div>
-
-                {selectedPrescription.items && selectedPrescription.items.length > 0 ? (
-                  <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                    <table className="w-full text-left text-xs text-slate-700">
-                      <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                        <tr>
-                          <th className="py-2.5 px-3">#</th>
-                          <th className="py-2.5 px-3">Medicine &amp; Formulation</th>
-                          <th className="py-2.5 px-3">Dosage</th>
-                          <th className="py-2.5 px-3">Frequency</th>
-                          <th className="py-2.5 px-3">Duration</th>
-                          <th className="py-2.5 px-3">Meal Timing</th>
-                          <th className="py-2.5 px-3">Instructions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {selectedPrescription.items.map((item: any, idx: number) => (
-                          <tr key={idx} className="hover:bg-slate-50/50">
-                            <td className="py-2.5 px-3 font-mono text-slate-400">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-bold text-slate-900">{item.medicine_name}</td>
-                            <td className="py-2.5 px-3">{item.dosage || "1 Tablet"}</td>
-                            <td className="py-2.5 px-3 font-mono font-semibold text-emerald-700 bg-emerald-50/50 px-2 rounded inline-block my-1">{item.frequency || "1-0-1"}</td>
-                            <td className="py-2.5 px-3">{item.duration || "5 Days"}</td>
-                            <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600">{item.meal_timing?.replace("_", " ") || "AFTER MEAL"}</td>
-                            <td className="py-2.5 px-3 text-slate-600 italic">{item.instructions || "-"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center text-xs text-slate-500">
-                    No medications prescribed. Clinical counseling &amp; advice-only visit.
-                  </div>
-                )}
-              </div>
-
-              {/* General Advice & Follow-Up */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
-                  <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">Special Advice &amp; Instructions</div>
-                  <p className="text-xs text-slate-700 whitespace-pre-line">
-                    {selectedPrescription.general_advice || "Rest adequately, drink plenty of fluids, and follow clinical recommendations."}
-                  </p>
-                </div>
-                <div className="p-4 bg-amber-50/60 border border-amber-200 rounded-xl space-y-1">
-                  <div className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">Follow-Up Review</div>
-                  <p className="text-xs font-semibold text-slate-800">
-                    {selectedPrescription.follow_up_date
-                      ? `Follow-up visit recommended on: ${new Date(selectedPrescription.follow_up_date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
-                      : "Follow-up as needed or report if symptoms persist."}
-                  </p>
-                  <p className="text-[11px] text-amber-700">Please bring this prescription during follow-up consultation.</p>
-                </div>
-              </div>
-
-              {/* Security & Verification Footer */}
-              <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-500 gap-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 flex-shrink-0" />
-                  <div>
-                    <p className="font-semibold text-slate-800">Digitally Verified Electronic Health Record</p>
-                    <p className="font-mono text-[10px] text-slate-400">Security Token: {selectedPrescription.verification_hash || "VALID-TOKEN-ENCRYPTED"}</p>
-                  </div>
-                </div>
-                <div className="text-left sm:text-right border-t sm:border-t-0 pt-2 sm:pt-0">
-                  <div className="font-semibold text-slate-900 text-sm">
-                    {selectedPrescription.doctor_name || "Doctor"}
-                  </div>
-                  <div className="text-[10px] text-slate-400">Electronically Signed • No manual signature required</div>
-                </div>
-              </div>
-            </div>
-
-            {/* Modal Footer Controls */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsPrescriptionModalOpen(false)}
-                className="px-4 py-2 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-100 transition cursor-pointer"
-              >
-                Close Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => printPrescriptionDirect(selectedPrescription.id)}
-                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs flex items-center gap-2 transition cursor-pointer"
-              >
-                <Printer className="w-4 h-4" /> Print A4 Prescription
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Official Hospital E-Rx Prescription PDF Modal (Extracted Component) */}
+      <PrintablePrescriptionModal
+        isOpen={isPrescriptionModalOpen}
+        prescription={selectedPrescription}
+        branding={settings as ClinicBrandingExtended}
+        onClose={() => setIsPrescriptionModalOpen(false)}
+        onPrintDirect={printPrescriptionDirect}
+        onDownloadPdf={downloadPrescriptionPdf}
+      />
 
       {/* Clinical Summary Modal */}
       {isSummaryModalOpen && selectedSummaryAppointment && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden my-auto animate-fadeIn">
-            {/* Modal Header */}
             <div className="p-4 bg-gradient-to-r from-emerald-800 to-slate-900 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Activity className="w-5 h-5 text-emerald-300" />
@@ -1970,9 +1483,7 @@ export default function DoctorDashboard() {
               </button>
             </div>
 
-            {/* Modal Content */}
             <div className="p-5 space-y-4 text-xs text-slate-700">
-              {/* Patient Badge */}
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-[11px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
@@ -1983,45 +1494,73 @@ export default function DoctorDashboard() {
                   </span>
                 </div>
                 <h4 className="text-base font-bold text-slate-900 mt-1">
-                  {selectedSummaryAppointment.patient_name || selectedSummaryAppointment.patient?.first_name || "Patient"}
+                  {selectedSummaryAppointment.patient_name ||
+                    selectedSummaryAppointment.patient?.first_name ||
+                    "Patient"}
                 </h4>
                 <p className="text-slate-500 flex items-center gap-2">
-                  <span>MRN: {selectedSummaryAppointment.patient_mrn || selectedSummaryAppointment.patient?.mrn || "N/A"}</span>
+                  <span>
+                    MRN:{" "}
+                    {selectedSummaryAppointment.patient_mrn ||
+                      selectedSummaryAppointment.patient?.mrn ||
+                      "N/A"}
+                  </span>
                   <span>•</span>
-                  <span>{selectedSummaryAppointment.patient_gender || selectedSummaryAppointment.patient?.gender || "N/A"}</span>
+                  <span>
+                    {selectedSummaryAppointment.patient_gender ||
+                      selectedSummaryAppointment.patient?.gender ||
+                      "N/A"}
+                  </span>
                   <span>•</span>
-                  <span>Phone: {selectedSummaryAppointment.patient_phone || selectedSummaryAppointment.patient?.phone || "N/A"}</span>
+                  <span>
+                    Phone:{" "}
+                    {selectedSummaryAppointment.patient_phone ||
+                      selectedSummaryAppointment.patient?.phone ||
+                      "N/A"}
+                  </span>
                 </p>
               </div>
 
-              {/* Consultation Details */}
               <div className="space-y-2">
                 <div>
                   <span className="text-slate-500 font-medium block">Consultation Date &amp; Time</span>
-                  <span className="font-semibold text-slate-800">{formatBookedSlot(selectedSummaryAppointment.start_time)}</span>
+                  <span className="font-semibold text-slate-800">
+                    {formatBookedSlot(selectedSummaryAppointment.start_time)}
+                  </span>
                 </div>
 
                 <div>
-                  <span className="text-slate-500 font-medium block">Chief Complaint / Reason for Visit</span>
+                  <span className="text-slate-500 font-medium block">
+                    Chief Complaint / Reason for Visit
+                  </span>
                   <span className="font-semibold text-slate-800 bg-slate-50 p-2.5 rounded-lg border border-slate-200 block mt-0.5">
                     {selectedSummaryAppointment.reason_for_visit || "General Medical Checkup"}
                   </span>
                 </div>
               </div>
 
-              {/* Action Buttons */}
               <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => {
                     setIsSummaryModalOpen(false);
-                    openPatientProfile(selectedSummaryAppointment.patient_id || selectedSummaryAppointment.patient_mrn, {
-                      name: selectedSummaryAppointment.patient_name || selectedSummaryAppointment.patient?.first_name,
-                      mrn: selectedSummaryAppointment.patient_mrn || selectedSummaryAppointment.patient?.mrn,
-                      phone: selectedSummaryAppointment.patient_phone || selectedSummaryAppointment.patient?.phone,
-                      gender: selectedSummaryAppointment.patient_gender || selectedSummaryAppointment.patient?.gender,
-                      age: selectedSummaryAppointment.patient_age,
-                    });
+                    openPatientProfile(
+                      selectedSummaryAppointment.patient_id || selectedSummaryAppointment.patient_mrn,
+                      {
+                        name:
+                          selectedSummaryAppointment.patient_name ||
+                          selectedSummaryAppointment.patient?.first_name,
+                        mrn:
+                          selectedSummaryAppointment.patient_mrn ||
+                          selectedSummaryAppointment.patient?.mrn,
+                        phone:
+                          selectedSummaryAppointment.patient_phone ||
+                          selectedSummaryAppointment.patient?.phone,
+                        gender:
+                          selectedSummaryAppointment.patient_gender ||
+                          selectedSummaryAppointment.patient?.gender,
+                      }
+                    );
                   }}
                   className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-semibold transition cursor-pointer"
                 >
@@ -2041,6 +1580,156 @@ export default function DoctorDashboard() {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Doctor-to-Doctor Clinical Referral Modal (Extracted Component) */}
+      <ReferDoctorModal
+        isOpen={isReferModalOpen}
+        onClose={() => setIsReferModalOpen(false)}
+        appointment={selectedAppointment}
+        diagnosis={diagnosis}
+        symptoms={symptoms}
+        vitals={{
+          systolic: bpSystolic,
+          diastolic: bpDiastolic,
+          pulse,
+          temp: temperature,
+          weight: weightKg,
+          height: heightCm,
+        }}
+        bedAssignment={bedAssignment}
+        generalAdvice={generalAdvice}
+        medicines={medicines}
+        orderedLabTests={orderedLabTests}
+        onSuccess={(refResult: ReferralSuccessResult) => {
+          queryClient.invalidateQueries({ queryKey: ["doctor-appointments"] });
+          queryClient.invalidateQueries({ queryKey: ["doctor-live-queue"] });
+          queryClient.invalidateQueries({ queryKey: ["prescriptions-list"] });
+          refetch();
+          setSuccessBanner({
+            message: `Clinical referral confirmed for ${
+              selectedAppointment?.patient_name || "Patient"
+            } -> ${refResult?.doctor_name || "Target Specialist"}!`,
+          });
+          setTimeout(() => setSuccessBanner(null), 8000);
+        }}
+      />
+
+      {/* Doctor 5-Hour Rule Cancellation Confirmation Modal */}
+      {cancelTargetAppt && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md shadow-2xl border border-rose-200 overflow-hidden animate-fadeIn">
+            <div className="bg-gradient-to-r from-rose-700 to-rose-600 px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <AlertCircle className="w-5 h-5 text-rose-100" />
+                <div>
+                  <h3 className="text-base font-bold">Cancel Patient Appointment</h3>
+                  <p className="text-[11px] text-rose-100 font-mono">
+                    {cancelTargetAppt.appointment_number}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCancelTargetAppt(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmDoctorCancel} className="p-5 space-y-4">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 text-xs">
+                <p className="font-bold text-slate-900 text-sm">
+                  Patient:{" "}
+                  {cancelTargetAppt.patient_name ||
+                    `${cancelTargetAppt.patient?.first_name || ""} ${cancelTargetAppt.patient?.last_name || ""}`.trim() ||
+                    "Patient"}
+                </p>
+                <p className="text-slate-600 flex items-center gap-1.5 font-semibold">
+                  <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>{formatBookedSlot(cancelTargetAppt.start_time)}</span>
+                </p>
+                <div className="pt-1">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                    {formatRemainingWindowLabel(getHoursUntilVisit(cancelTargetAppt))}
+                  </span>
+                </div>
+              </div>
+
+              {(() => {
+                const paidAmt = Number(
+                  cancelTargetAppt.paid_amount ?? cancelTargetAppt.consultation_fee_bdt ?? 0
+                );
+                const refundAmt = Math.round(paidAmt * 0.8 * 100) / 100;
+                const deductionAmt = Math.round(paidAmt * 0.2 * 100) / 100;
+                return (
+                  <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 space-y-2 text-xs">
+                    <div className="flex items-center justify-between font-bold text-amber-950">
+                      <span>80% Cancellation Refund Preview</span>
+                      <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                        5-Hour Policy
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span>Paid Amount:</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        ৳{paidAmt.toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-emerald-800 font-bold">
+                      <span>80% Refundable Amount:</span>
+                      <span className="font-mono">৳{refundAmt.toLocaleString()}</span>
+                    </div>
+                    <div className="flex justify-between text-rose-700 text-[11px] pt-1 border-t border-amber-200/80">
+                      <span>20% Cancellation Deduction:</span>
+                      <span className="font-mono font-semibold">
+                        -৳{deductionAmt.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {doctorCancelError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-700 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{doctorCancelError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Cancellation Note (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={doctorCancelReason}
+                  onChange={(e) => setDoctorCancelReason(e.target.value)}
+                  placeholder="e.g. Emergency surgery schedule change, patient requested postponement..."
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-rose-500 resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setCancelTargetAppt(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl text-xs font-semibold transition"
+                >
+                  Keep Appointment
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCancellingAppt}
+                  className="clickable-trigger px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:opacity-50"
+                >
+                  {isCancellingAppt ? "Cancelling..." : "Confirm Cancellation"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

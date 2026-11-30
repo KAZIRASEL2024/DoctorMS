@@ -59,14 +59,18 @@ class ConfirmUnitBillRequest(BaseModel):
     days: int = Field(default=1, ge=1)
     daily_rate: Optional[float] = None
     daily_rate_bdt: Optional[float] = None
+    payment_method: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    paid_amount: Optional[float] = None
     notes: Optional[str] = None
 
 
 class ConfirmPaymentRequest(BaseModel):
-    payment_method: str = Field(default="Cash")  # Cash, bKash/Nagad, Card
+    payment_method: str = Field(default="Cash")  # Cash, bKash, Nagad, SSLCommerz, Card
     amount_paid: Optional[float] = None
     amount_bdt: Optional[float] = None
     amount_received: Optional[float] = None
+    transaction_ref: Optional[str] = None
     notes: Optional[str] = None
 
 
@@ -86,6 +90,8 @@ class InvoiceResponse(BaseModel):
     appointment_id: Optional[uuid.UUID] = None
     doctor_id: Optional[uuid.UUID] = None
     unit_id: Optional[uuid.UUID] = None
+    appointment_status: Optional[str] = None
+    payment_expires_at: Optional[str] = None
     invoice_number: str
     status: InvoiceStatus
     bill_type: Optional[str] = "Doctor Visit"
@@ -93,8 +99,11 @@ class InvoiceResponse(BaseModel):
     amount_bdt: float = 0.00
     paid_amount_bdt: float = 0.00
     due_amount_bdt: float = 0.00
+    refund_amount_bdt: float = 0.00
+    retained_fee_bdt: float = 0.00
     payment_status: str = "Due"
     payment_method: Optional[str] = None
+    transaction_ref: Optional[str] = None
     confirmed_by_receptionist_id: Optional[uuid.UUID] = None
     confirmed_by_name: Optional[str] = None
     paid_at: Optional[datetime] = None

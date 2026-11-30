@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { User, ClinicMembership, ClinicRole, SystemRole } from "@/types";
+import { apiClient, getBaseUrl } from "@/lib/api-client";
 
 interface AuthContextType {
   user: User | null;
@@ -12,7 +13,10 @@ interface AuthContextType {
   isLoading: boolean;
   isAuthLoading: boolean;
   isHydrated: boolean;
-  login: (token: string, refreshToken: string, user: User, defaultClinicId?: string) => void;
+  login: {
+    (email: string, password: string): Promise<User>;
+    (token: string, refreshToken: string, user: User, defaultClinicId?: string): Promise<User>;
+  };
   logout: () => void;
   switchClinic: (clinicId: string) => void;
   updateUser: (updatedFields: Partial<User>) => void;
@@ -72,16 +76,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setActiveClinicId(storedClinicId || storedUser.clinic_memberships?.[0]?.clinic_id || null);
       }
 
-      // Background silent verification to refresh user details, only invalidating if explicit 401 on /auth/me
-      fetch("/api/v1/auth/me", {
+      // Background silent verification using strict 8s timeout; preserve cached session if offline
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      fetch(`${getBaseUrl()}/auth/me`, {
         headers: {
           Authorization: `Bearer ${storedToken}`,
           ...(storedClinicId ? { "X-Clinic-ID": storedClinicId } : {}),
         },
+        signal: controller.signal,
       })
         .then(async (res) => {
           if (res.status === 401) {
-            // Explicit 401 from server: invalid or revoked token
             logout();
           } else if (res.ok) {
             const freshUser = await res.json();
@@ -96,6 +102,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
         .catch(() => {
           // Network offline / unreachable: preserve cached session safely, NEVER logout
+        })
+        .finally(() => {
+          clearTimeout(timeoutId);
         });
     }
     setIsLoading(false);
@@ -127,16 +136,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener("storage", handleStorageChange);
   }, []);
 
-  const login = (
+  const persistAuthSession = (
     accessToken: string,
     refreshToken: string,
     userData: User,
     defaultClinicId?: string
-  ) => {
-    // Write both keys for universal compatibility
+  ): User => {
     localStorage.setItem("access_token", accessToken);
     localStorage.setItem("token", accessToken);
-    localStorage.setItem("refresh_token", refreshToken);
+    localStorage.setItem("refresh_token", refreshToken || "");
     localStorage.setItem("user_info", JSON.stringify(userData));
     localStorage.setItem("user", JSON.stringify(userData));
 
@@ -152,7 +160,85 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveClinicId(selectedClinicId);
     setIsLoading(false);
     setIsHydrated(true);
+    return userData;
   };
+
+  async function login(email: string, password: string): Promise<User>;
+  async function login(
+    accessToken: string,
+    refreshToken: string,
+    userData: User,
+    defaultClinicId?: string
+  ): Promise<User>;
+  async function login(
+    arg1: string,
+    arg2: string,
+    userDataArg?: User,
+    defaultClinicId?: string
+  ): Promise<User> {
+    // Session persistence mode (e.g. after patient self-registration)
+    if (userDataArg) {
+      return persistAuthSession(arg1, arg2, userDataArg, defaultClinicId);
+    }
+
+    // Credential authentication mode using apiClient with strict 8000ms timeout
+    try {
+      const data = await apiClient<{
+        access_token: string;
+        refresh_token: string;
+        user?: User;
+        active_clinic_id?: string;
+      }>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: arg1.trim(), password: arg2 }),
+        timeout: 8000,
+      });
+
+      if (!data?.access_token) {
+        throw new Error("Authentication response missing access token.");
+      }
+
+      let resolvedUser: User | undefined = data.user;
+      if (!resolvedUser) {
+        try {
+          resolvedUser = await apiClient<User>("/auth/me", {
+            timeout: 8000,
+            headers: {
+              Authorization: `Bearer ${data.access_token}`,
+              ...(data.active_clinic_id ? { "X-Clinic-ID": data.active_clinic_id } : {}),
+            },
+          });
+        } catch {
+          // Fall back to JWT payload claims if /auth/me fails or times out
+          try {
+            const payloadB64 = data.access_token.split(".")[1] || "";
+            const claims = JSON.parse(atob(payloadB64.replace(/-/g, "+").replace(/_/g, "/")));
+            resolvedUser = {
+              id: String(claims.sub || ""),
+              email: String(claims.email || arg1.trim()),
+              first_name: "User",
+              last_name: "",
+              system_role: (claims.system_role || "PATIENT") as SystemRole,
+              clinic_memberships: [],
+              is_active: true,
+              created_at: new Date().toISOString(),
+            } as User;
+          } catch {
+            throw new Error("Unable to resolve user profile after login.");
+          }
+        }
+      }
+
+      return persistAuthSession(
+        data.access_token,
+        data.refresh_token,
+        resolvedUser,
+        data.active_clinic_id
+      );
+    } catch (err: any) {
+      throw new Error(err?.message || "Failed to connect to backend server");
+    }
+  }
 
   const switchClinic = (clinicId: string) => {
     localStorage.setItem("active_clinic_id", clinicId);

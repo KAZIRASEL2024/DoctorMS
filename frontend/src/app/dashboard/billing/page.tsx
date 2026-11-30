@@ -16,67 +16,43 @@ import {
   Clock,
   AlertCircle,
   X,
-  Filter,
   Smartphone,
-  User,
-  Phone,
   RefreshCw,
   Sparkles,
   Eye,
   HeartPulse,
   Receipt,
-  FlaskConical,
+  Plus,
 } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
-import {
-  InvoiceReceiptModal,
-  InvoiceModalData,
-} from "@/components/billing/invoice-receipt-modal";
 import { useProfilePreview } from "@/context/profile-preview-context";
+import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
+import { SectorInvoiceBuilder } from "@/components/billing/SectorInvoiceBuilder";
+import { OfficialMoneyReceiptModal } from "@/components/billing/OfficialMoneyReceiptModal";
+import {
+  BillingInvoiceDTO,
+  EnrolledPatientOption,
+  PendingUnitDTO,
+} from "@/components/billing/types";
 
-interface PendingUnit {
-  unit_id: string;
-  unit_code: string;
-  unit_name: string;
-  category: string;
-  floor: string;
-  daily_price: number;
-  patient_id: string;
-  patient_name: string;
-  patient_mrn: string;
-  patient_phone: string;
-  doctor_id: string;
-  doctor_name: string;
-  assigned_at: string;
-  notes?: string;
-  confirmation_status: string;
+interface PatientsApiResponse {
+  data?: { items?: EnrolledPatientOption[] } | EnrolledPatientOption[];
+  items?: EnrolledPatientOption[];
+  patients?: EnrolledPatientOption[];
 }
 
-interface InvoiceItem {
-  id: string;
+interface ConfirmUnitBillResponse {
   invoice_number: string;
-  patient_id: string;
-  patient_name: string;
-  patient_mrn: string;
-  patient_phone: string;
-  patient_address?: string;
-  doctor_name?: string;
-  doctor_specialty?: string;
-  chamber_location?: string;
-  unit_code?: string;
-  bill_type: string;
-  description: string;
   amount_bdt: number;
-  paid_amount_bdt: number;
-  due_amount_bdt: number;
-  payment_status: string;
-  payment_method?: string;
-  confirmed_by_name?: string;
-  issue_date: string;
-  created_at: string;
-  paid_at?: string;
-  notes?: string;
-  line_items?: any[];
+}
+
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "object" && err !== null && "message" in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === "string" && msg.length > 0) return msg;
+  }
+  return fallback;
 }
 
 export default function BillingPage() {
@@ -89,20 +65,23 @@ export default function BillingPage() {
   const [billTypeFilter, setBillTypeFilter] = useState<string>("ALL");
 
   // Modals state
-  const [selectedUnitForConfirmation, setSelectedUnitForConfirmation] = useState<PendingUnit | null>(null);
+  const [selectedUnitForConfirmation, setSelectedUnitForConfirmation] = useState<PendingUnitDTO | null>(null);
   const [admissionDays, setAdmissionDays] = useState<number>(1);
   const [customDailyRate, setCustomDailyRate] = useState<number>(2000);
   const [admissionNotes, setAdmissionNotes] = useState<string>("");
 
-  const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<InvoiceItem | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<"Cash" | "bKash/Nagad" | "Card">("Cash");
+  const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<BillingInvoiceDTO | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
   const [amountToPay, setAmountToPay] = useState<number>(0);
   const [paymentNotes, setPaymentNotes] = useState<string>("");
+  const [isBillingSandboxOpen, setIsBillingSandboxOpen] = useState<boolean>(false);
 
   // Breakdown & Receipt Modal state
-  const [selectedInvoiceForBreakdown, setSelectedInvoiceForBreakdown] = useState<InvoiceItem | null>(null);
+  const [selectedInvoiceForBreakdown, setSelectedInvoiceForBreakdown] = useState<BillingInvoiceDTO | null>(null);
   const [receiptModalMode, setReceiptModalMode] = useState<"DETAILS" | "PRINT">("DETAILS");
 
+  // Sector-Wise Bill Generator Toggle
+  const [showSectorGenerator, setShowSectorGenerator] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -115,9 +94,9 @@ export default function BillingPage() {
     data: pendingUnits = [],
     isLoading: loadingPending,
     refetch: refetchPending,
-  } = useQuery<PendingUnit[]>({
+  } = useQuery<PendingUnitDTO[]>({
     queryKey: ["reception-pending-units"],
-    queryFn: () => apiClient<PendingUnit[]>("/reception/pending-units"),
+    queryFn: () => apiClient<PendingUnitDTO[]>("/reception/pending-units"),
     refetchInterval: 10000,
   });
 
@@ -126,14 +105,35 @@ export default function BillingPage() {
     data: invoices = [],
     isLoading: loadingInvoices,
     refetch: refetchInvoices,
-  } = useQuery<InvoiceItem[]>({
+  } = useQuery<BillingInvoiceDTO[]>({
     queryKey: ["invoices", statusFilter, billTypeFilter],
     queryFn: () => {
       const params = new URLSearchParams();
       if (statusFilter !== "ALL") params.append("status", statusFilter);
       if (billTypeFilter !== "ALL") params.append("bill_type", billTypeFilter);
-      return apiClient<InvoiceItem[]>(`/invoices?${params.toString()}`);
+      return apiClient<BillingInvoiceDTO[]>(`/invoices?${params.toString()}`);
     },
+  });
+
+  // 2b. Fetch Enrolled Patients for Sector Bill Generator
+  const { data: enrolledPatients = [] } = useQuery<EnrolledPatientOption[]>({
+    queryKey: ["billing-patients-selector"],
+    queryFn: async () => {
+      const res = await apiClient<EnrolledPatientOption[] | PatientsApiResponse>("/patients", {
+        params: { limit: 100 },
+      });
+      if (Array.isArray(res)) return res;
+      if (Array.isArray(res?.data)) return res.data;
+      const list =
+        (typeof res?.data === "object" && res?.data !== null && "items" in res.data
+          ? res.data.items
+          : undefined) ||
+        res?.items ||
+        res?.patients ||
+        [];
+      return Array.isArray(list) ? list : [];
+    },
+    staleTime: 30_000,
   });
 
   // KPI Calculations
@@ -179,7 +179,7 @@ export default function BillingPage() {
       daily_rate_bdt: number;
       notes?: string;
     }) =>
-      apiClient("/reception/confirm-unit-bill", {
+      apiClient<ConfirmUnitBillResponse>("/reception/confirm-unit-bill", {
         method: "POST",
         body: JSON.stringify({
           ...payload,
@@ -187,7 +187,7 @@ export default function BillingPage() {
           daily_rate_bdt: payload.daily_rate_bdt,
         }),
       }),
-    onSuccess: (data: any) => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["reception-pending-units"] });
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: ["hospital-units"] });
@@ -195,8 +195,8 @@ export default function BillingPage() {
       setSelectedUnitForConfirmation(null);
       showToast(`Unit admission confirmed! Generated invoice #${data.invoice_number} (৳${data.amount_bdt}).`);
     },
-    onError: (err: any) => {
-      alert("Failed to confirm unit admission: " + (err.message || "Unknown error"));
+    onError: (err: unknown) => {
+      alert("Failed to confirm unit admission: " + getErrorMessage(err, "Unknown error"));
     },
   });
 
@@ -207,19 +207,21 @@ export default function BillingPage() {
       payment_method: string;
       amount_paid: number;
       amount_received?: number;
+      transaction_ref?: string | null;
       notes?: string;
     }) =>
-      apiClient(`/invoices/${payload.invoiceId}/confirm-payment`, {
+      apiClient<BillingInvoiceDTO>(`/invoices/${payload.invoiceId}/confirm-payment`, {
         method: "PATCH",
         body: JSON.stringify({
           payment_method: payload.payment_method,
           amount_received: payload.amount_received ?? payload.amount_paid,
           amount_paid: payload.amount_paid,
           amount_bdt: payload.amount_paid,
+          transaction_ref: payload.transaction_ref || null,
           notes: payload.notes,
         }),
       }),
-    onSuccess: (data: any) => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: ["all-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
@@ -229,19 +231,19 @@ export default function BillingPage() {
       setSelectedInvoiceForBreakdown(data);
       setReceiptModalMode("PRINT");
     },
-    onError: (err: any) => {
-      alert("Failed to record payment: " + (err.message || "Unknown error"));
+    onError: (err: unknown) => {
+      alert("Failed to record payment: " + getErrorMessage(err, "Unknown error"));
     },
   });
 
-  const handleOpenUnitModal = (unit: PendingUnit) => {
+  const handleOpenUnitModal = (unit: PendingUnitDTO) => {
     setSelectedUnitForConfirmation(unit);
     setAdmissionDays(1);
     setCustomDailyRate(unit.daily_price || 2000);
     setAdmissionNotes(unit.notes || `Admitted to ${unit.unit_name} (${unit.category})`);
   };
 
-  const handleOpenPaymentModal = (inv: InvoiceItem) => {
+  const handleOpenPaymentModal = (inv: BillingInvoiceDTO) => {
     setSelectedInvoiceForPayment(inv);
     const total = Number(inv.amount_bdt || 0);
     const paid = Number(inv.paid_amount_bdt || 0);
@@ -273,29 +275,30 @@ export default function BillingPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/dashboard/accounts"
-            className="px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 hover:bg-emerald-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition"
+            className="btn-brand-secondary px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all duration-150 cursor-pointer"
           >
             <Receipt className="w-4 h-4 text-emerald-600" />
-            <span>Accounts & Cash Counter</span>
+            <span>Accounts Desk</span>
           </Link>
 
-          <Link
-            href="/lab-facilities"
-            className="px-4 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
+          <button
+            type="button"
+            onClick={() => setShowSectorGenerator((v) => !v)}
+            className="btn-brand-primary px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all duration-150 cursor-pointer"
           >
-            <FlaskConical className="w-4 h-4 text-emerald-600" />
-            <span>Book Lab Tests</span>
-          </Link>
+            <Plus className="w-4 h-4" />
+            <span>{showSectorGenerator ? "Hide Bill Generator" : "+ Generate Sector Bill"}</span>
+          </button>
 
           <button
             onClick={() => {
               refetchPending();
               refetchInvoices();
             }}
-            className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition"
+            className="btn-brand-secondary px-3.5 py-2 bg-white text-slate-700 border border-slate-200 rounded-xl text-xs font-semibold flex items-center gap-2 shadow-xs transition-all duration-150 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             <span>Refresh Desk</span>
@@ -303,9 +306,20 @@ export default function BillingPage() {
         </div>
       </div>
 
+      {/* SECTION 0: Sector-Wise Official Invoice & Bill Generator (Extracted Component) */}
+      <SectorInvoiceBuilder
+        isOpen={showSectorGenerator}
+        enrolledPatients={enrolledPatients}
+        onInvoiceCreated={(created) => {
+          setSelectedInvoiceForBreakdown(created);
+          setReceiptModalMode("PRINT");
+        }}
+        onNotify={showToast}
+      />
+
       {/* Live Financial Metrics Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+        <div className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Invoices</span>
             <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
@@ -316,7 +330,7 @@ export default function BillingPage() {
           <p className="text-[11px] text-slate-600 mt-1">Itemized clinical records</p>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+        <div className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Total Billed</span>
             <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold">
@@ -329,7 +343,7 @@ export default function BillingPage() {
           <p className="text-[11px] text-slate-600 mt-1">Doctor visits & admission totals</p>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+        <div className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Collected Revenue</span>
             <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
@@ -342,7 +356,7 @@ export default function BillingPage() {
           <p className="text-[11px] text-emerald-800 font-medium mt-1">Settled & verified at reception</p>
         </div>
 
-        <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
+        <div className="interactive-card bg-white p-5 rounded-xl border border-slate-200 shadow-xs">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Outstanding Dues</span>
             <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
@@ -397,18 +411,18 @@ export default function BillingPage() {
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[800px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4 sticky left-0 bg-slate-50 z-10 shadow-xs">Unit / Facility</th>
-                  <th className="py-3 px-4">Patient Details</th>
-                  <th className="py-3 px-4">Prescribing Doctor</th>
-                  <th className="py-3 px-4">Daily Rate</th>
-                  <th className="py-3 px-4">Assigned At</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Unit / Facility</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Patient Details</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Prescribing Doctor</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Daily Rate</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Assigned At</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {pendingUnits.map((u) => (
-                  <tr key={u.unit_id} className="hover:bg-slate-50/80 transition">
+                  <tr key={u.unit_id} className="interactive-row transition-colors duration-150">
                     <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded text-xs border border-slate-200">
@@ -429,7 +443,7 @@ export default function BillingPage() {
                             phone: u.patient_phone,
                           })
                         }
-                        className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block text-xs"
+                        className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block text-xs"
                         title="Click to view Patient Profile"
                       >
                         {u.patient_name}
@@ -443,7 +457,7 @@ export default function BillingPage() {
                               phone: u.patient_phone,
                             })
                           }
-                          className="hover:underline hover:text-emerald-700"
+                          className="clickable-trigger"
                         >
                           {u.patient_mrn}
                         </button>
@@ -457,7 +471,7 @@ export default function BillingPage() {
                             name: u.doctor_name,
                           })
                         }
-                        className="text-xs text-slate-900 font-medium flex items-center gap-1.5 hover:text-emerald-700 hover:underline cursor-pointer text-left"
+                        className="clickable-trigger text-xs text-slate-900 font-medium flex items-center gap-1.5 cursor-pointer text-left"
                         title="Click to view Doctor Profile"
                       >
                         <Stethoscope className="w-3.5 h-3.5 text-slate-400" />
@@ -466,9 +480,9 @@ export default function BillingPage() {
                     </td>
                     <td className="py-3.5 px-4 font-mono font-semibold text-xs text-slate-900">
                       ৳{Number(u.daily_price).toLocaleString()}
-                      <span className="text-[10px] text-slate-400 font-normal"> / day</span>
+                      <span className="text-xs font-medium text-slate-600"> / day</span>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-500">
+                    <td className="py-3.5 px-4 text-xs font-medium text-slate-600">
                       {u.assigned_at ? new Date(u.assigned_at).toLocaleDateString() : "Today"}
                     </td>
                     <td className="py-3.5 px-4 text-right">
@@ -581,16 +595,16 @@ export default function BillingPage() {
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[900px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4 sticky left-0 bg-slate-50 z-10 shadow-xs">Invoice #</th>
-                  <th className="py-3 px-4">Patient</th>
-                  <th className="py-3 px-4">Type</th>
-                  <th className="py-3 px-4">Description</th>
-                  <th className="py-3 px-4">Total (৳)</th>
-                  <th className="py-3 px-4">Paid (৳)</th>
-                  <th className="py-3 px-4">Due (৳)</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Invoice #</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Patient</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Type</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Description</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Total (৳)</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Paid (৳)</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Due (৳)</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -605,11 +619,11 @@ export default function BillingPage() {
                   const isPaid = dueAmt <= 0 || inv.payment_status?.toUpperCase() === "PAID";
                   const isPartial = !isPaid && paidAmt > 0;
                   return (
-                    <tr key={inv.id} className="hover:bg-slate-50/80 transition">
+                    <tr key={inv.id} className="interactive-row transition-colors duration-150">
                       {/* Invoice Code */}
                       <td className="py-3.5 px-4 font-mono font-bold text-emerald-700 text-xs whitespace-nowrap sticky left-0 bg-white z-10 shadow-xs">
                         <div>{inv.invoice_number}</div>
-                        <div className="text-[10px] text-slate-400 font-sans font-normal">
+                        <div className="text-xs text-slate-600 font-sans font-medium mt-0.5">
                           {inv.issue_date || new Date(inv.created_at).toLocaleDateString()}
                         </div>
                       </td>
@@ -624,7 +638,7 @@ export default function BillingPage() {
                               phone: inv.patient_phone,
                             })
                           }
-                          className="font-semibold text-slate-900 hover:text-emerald-700 hover:underline cursor-pointer text-left block text-xs"
+                          className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block text-xs"
                           title="Click to view Patient Profile"
                         >
                           {inv.patient_name || "Patient"}
@@ -638,7 +652,7 @@ export default function BillingPage() {
                                 phone: inv.patient_phone,
                               })
                             }
-                            className="hover:underline hover:text-emerald-700"
+                            className="clickable-trigger"
                           >
                             {inv.patient_mrn || "MRN-N/A"}
                           </button>
@@ -721,10 +735,10 @@ export default function BillingPage() {
                               setSelectedInvoiceForBreakdown(inv);
                               setReceiptModalMode("DETAILS");
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-lg text-xs font-semibold transition"
+                            className="btn-brand-secondary inline-flex items-center gap-1 px-2.5 py-1 text-slate-700 bg-slate-100 border border-slate-200 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer"
                             title="View Itemized Cost Breakdown"
                           >
-                            <Eye className="w-3.5 h-3.5 text-slate-600" />
+                            <Eye className="w-3.5 h-3.5" />
                             <span>Details</span>
                           </button>
 
@@ -734,10 +748,10 @@ export default function BillingPage() {
                               setSelectedInvoiceForBreakdown(inv);
                               setReceiptModalMode("PRINT");
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg text-xs font-semibold transition"
+                            className="btn-brand-secondary inline-flex items-center gap-1 px-2.5 py-1 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer"
                             title="Print Official Hospital Receipt"
                           >
-                            <Printer className="w-3.5 h-3.5 text-emerald-700" />
+                            <Printer className="w-3.5 h-3.5" />
                             <span>Receipt</span>
                           </button>
 
@@ -745,7 +759,7 @@ export default function BillingPage() {
                             <button
                               type="button"
                               onClick={() => handleOpenPaymentModal(inv)}
-                              className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-xs transition"
+                              className="btn-brand-primary px-2.5 py-1 bg-emerald-600 text-white rounded-lg text-xs font-semibold shadow-xs hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer"
                             >
                               Collect Payment
                             </button>
@@ -949,8 +963,8 @@ export default function BillingPage() {
               {/* Payment Method Selector */}
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700">Select Payment Method *</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["Cash", "bKash/Nagad", "Card"] as const).map((method) => (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(["Cash", "bKash/Nagad", "SSLCommerz Online", "Card"] as const).map((method) => (
                     <button
                       key={method}
                       type="button"
@@ -963,6 +977,7 @@ export default function BillingPage() {
                     >
                       {method === "Cash" && <Banknote className="w-4 h-4" />}
                       {method === "bKash/Nagad" && <Smartphone className="w-4 h-4" />}
+                      {method === "SSLCommerz Online" && <Sparkles className="w-4 h-4" />}
                       {method === "Card" && <CreditCard className="w-4 h-4" />}
                       <span>{method}</span>
                     </button>
@@ -1107,18 +1122,26 @@ export default function BillingPage() {
                 <button
                   type="button"
                   disabled={recordPaymentMutation.isPending || received <= 0}
-                  onClick={() =>
+                  onClick={() => {
+                    if (paymentMethod !== "Cash") {
+                      setIsBillingSandboxOpen(true);
+                      return;
+                    }
                     recordPaymentMutation.mutate({
                       invoiceId: selectedInvoiceForPayment.id,
                       payment_method: paymentMethod,
                       amount_paid: amountToPay,
                       amount_received: amountToPay,
                       notes: paymentNotes || `Collected via ${paymentMethod} at Billing Desk`,
-                    })
-                  }
+                    });
+                  }}
                   className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-xl shadow-xs transition flex items-center gap-2 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {recordPaymentMutation.isPending ? "Recording..." : "Confirm & Clear Bill"}
+                  {recordPaymentMutation.isPending
+                    ? "Recording..."
+                    : paymentMethod !== "Cash"
+                    ? `Proceed to ${paymentMethod} Sandbox`
+                    : "Confirm & Clear Bill"}
                 </button>
               </div>
             </div>
@@ -1126,12 +1149,33 @@ export default function BillingPage() {
         );
       })()}
 
-      {/* Itemized Breakdown & Print Receipt Modal */}
-      {selectedInvoiceForBreakdown && (
-        <InvoiceReceiptModal
-          invoice={selectedInvoiceForBreakdown}
-          initialMode={receiptModalMode}
-          onClose={() => setSelectedInvoiceForBreakdown(null)}
+      {/* Itemized Breakdown & Official Money Receipt Modal (Extracted Component) */}
+      <OfficialMoneyReceiptModal
+        invoice={selectedInvoiceForBreakdown}
+        initialMode={receiptModalMode}
+        onClose={() => setSelectedInvoiceForBreakdown(null)}
+      />
+
+      {selectedInvoiceForPayment && (
+        <PaymentSandboxModal
+          isOpen={isBillingSandboxOpen}
+          onClose={() => setIsBillingSandboxOpen(false)}
+          amount={amountToPay || Number(selectedInvoiceForPayment.due_amount_bdt || selectedInvoiceForPayment.amount_bdt || 0)}
+          title="Invoice Settlement (Billing Desk)"
+          referenceLabel={`Invoice #${selectedInvoiceForPayment.invoice_number}`}
+          defaultMethod={paymentMethod}
+          onSuccess={async (res) => {
+            setIsBillingSandboxOpen(false);
+            setPaymentMethod(res.payment_method);
+            await recordPaymentMutation.mutateAsync({
+              invoiceId: selectedInvoiceForPayment.id,
+              payment_method: res.payment_method,
+              amount_paid: res.paid_amount,
+              amount_received: res.paid_amount,
+              transaction_ref: res.transaction_ref,
+              notes: paymentNotes || `Collected via ${res.payment_method} Sandbox (Ref: ${res.transaction_ref})`,
+            });
+          }}
         />
       )}
     </div>

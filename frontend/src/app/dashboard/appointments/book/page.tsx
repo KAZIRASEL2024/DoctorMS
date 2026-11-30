@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { DoctorProfile, Patient, AvailableSlotsResponse, TimeSlot } from "@/types";
 import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
 import { BackButton } from "@/components/ui/back-button";
+import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
 import {
   User,
   Calendar,
@@ -33,6 +34,9 @@ import {
   ChevronUp,
   Building2,
   Check,
+  CreditCard,
+  ShieldCheck,
+  Banknote,
 } from "lucide-react";
 
 // Standard full-day 30-minute fallback slots (slots are NEVER empty)
@@ -83,15 +87,31 @@ function parseVisitingHoursToSlots(visitingHours?: string): string[] {
   return slots;
 }
 
-// Convert slot string ("09:30 AM") + date string ("2026-11-29") to ISO strings
-function convertSlotToIso(dateStr: string, slotStr: string): { startIso: string; endIso: string } {
-  const [timePart, meridiem] = slotStr.split(" ");
-  let [h, m] = timePart.split(":").map(Number);
+// Format local date parts cleanly as YYYY-MM-DD (avoids .toISOString() UTC date shift in +06:00)
+function getLocalDateYYYYMMDD(d: Date = new Date()): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+// Convert slot string ("06:30 PM" or "18:30") to 24-hour "HH:MM"
+function convertTo24Hour(slotStr: string): string {
+  const cleaned = (slotStr || "").trim().toUpperCase().replace(/\s+/g, " ");
+  const match = cleaned.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/);
+  if (!match) return "09:00";
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const meridiem = match[3];
   if (meridiem === "PM" && h < 12) h += 12;
   if (meridiem === "AM" && h === 12) h = 0;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
 
-  const startHStr = String(h).padStart(2, "0");
-  const startMStr = String(m).padStart(2, "0");
+// Convert slot string ("06:30 PM") + date string ("2026-11-30") to wall-clock ISO strings without UTC shift
+function convertSlotToIso(dateStr: string, slotStr: string): { startIso: string; endIso: string } {
+  const start24 = convertTo24Hour(slotStr);
+  const [h, m] = start24.split(":").map(Number);
 
   let endH = h;
   let endM = m + 30;
@@ -99,20 +119,32 @@ function convertSlotToIso(dateStr: string, slotStr: string): { startIso: string;
     endH += 1;
     endM -= 60;
   }
+  if (endH >= 24) {
+    endH = 23;
+    endM = 59;
+  }
   const endHStr = String(endH).padStart(2, "0");
   const endMStr = String(endM).padStart(2, "0");
 
-  const startIso = `${dateStr}T${startHStr}:${startMStr}:00Z`;
-  const endIso = `${dateStr}T${endHStr}:${endMStr}:00Z`;
+  const startIso = `${dateStr}T${start24}:00`;
+  const endIso = `${dateStr}T${endHStr}:${endMStr}:00`;
   return { startIso, endIso };
 }
 
-// Format ISO string to normalized time label ("09:30 AM")
+// Format ISO string to normalized time label ("09:30 AM") without unintended timezone shift
 function formatIsoToSlotLabel(isoStr: string): string {
   try {
-    const d = new Date(isoStr);
-    const h = d.getUTCHours();
-    const m = d.getUTCMinutes();
+    const timeMatch = isoStr.match(/T(\d{2}):(\d{2})/);
+    let h = 0;
+    let m = 0;
+    if (timeMatch) {
+      h = parseInt(timeMatch[1], 10);
+      m = parseInt(timeMatch[2], 10);
+    } else {
+      const d = new Date(isoStr);
+      h = d.getHours();
+      m = d.getMinutes();
+    }
     const meridiem = h >= 12 ? "PM" : "AM";
     const displayH = h % 12 === 0 ? 12 : h % 12;
     return `${displayH.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")} ${meridiem}`;
@@ -137,6 +169,11 @@ function BookAppointmentContent() {
       (m: any) => m.role === "CLINIC_ADMIN" || m.role === "RECEPTIONIST"
     );
 
+  const isPatientUser =
+    !isStaffOrAdmin &&
+    ((currentRole || "").toUpperCase() === "PATIENT" ||
+      (user?.system_role || "").toUpperCase() === "PATIENT");
+
   // URL query params
   const queryPatientId =
     searchParams.get("patient_id") ||
@@ -153,12 +190,15 @@ function BookAppointmentContent() {
   const [selectedPatientId, setSelectedPatientId] = useState<string>("");
   const [selectedPatient, setSelectedPatient] = useState<any | null>(null);
   const [appointmentDate, setAppointmentDate] = useState<string>(
-    new Date().toISOString().split("T")[0]
+    getLocalDateYYYYMMDD()
   );
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string | null>(null);
   const [visitType, setVisitType] = useState<string>("IN_PERSON");
   const [chiefComplaint, setChiefComplaint] = useState<string>("");
   const [internalNotes, setInternalNotes] = useState<string>("");
+  const [paymentMethod, setPaymentMethod] = useState<string>("bKash");
+  const [transactionRef, setTransactionRef] = useState<string>("");
+  const [isSandboxOpen, setIsSandboxOpen] = useState<boolean>(false);
 
   // Patient Lookup / Walk-in State
   const [patientSearch, setPatientSearch] = useState<string>("");
@@ -171,6 +211,10 @@ function BookAppointmentContent() {
   const [walkinAddress, setWalkinAddress] = useState<string>("Dhaka, Bangladesh");
   const [walkinEmergencyName, setWalkinEmergencyName] = useState<string>("");
   const [walkinEmergencyPhone, setWalkinEmergencyPhone] = useState<string>("");
+
+  // Doctor Search & Specialty Filter State
+  const [doctorSearch, setDoctorSearch] = useState<string>("");
+  const [selectedSpecialty, setSelectedSpecialty] = useState<string>("All");
 
   // UI / Feedback State
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -191,6 +235,35 @@ function BookAppointmentContent() {
     if (Array.isArray(rawDoctors?.items)) return rawDoctors.items;
     return [];
   }, [rawDoctors]);
+
+  // Dynamic Specialty Category Pills from loaded doctors
+  const specialtyCategories = useMemo(() => {
+    const set = new Set<string>();
+    doctors.forEach((d) => {
+      const spec = (d.specialization || (d as any).specialty || "").trim();
+      if (spec) set.add(spec);
+    });
+    return ["All", ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+  }, [doctors]);
+
+  // Instant Client-Side Doctor Search + Category Filter
+  const filteredDoctors = useMemo(() => {
+    const q = doctorSearch.trim().toLowerCase();
+    return doctors.filter((doc) => {
+      const spec = (doc.specialization || (doc as any).specialty || "").trim();
+      if (selectedSpecialty !== "All" && spec.toLowerCase() !== selectedSpecialty.toLowerCase()) {
+        return false;
+      }
+      if (!q) return true;
+      const fullName = formatDoctorName(doc.first_name, doc.last_name).toLowerCase();
+      return (
+        fullName.includes(q) ||
+        spec.toLowerCase().includes(q) ||
+        (doc.chamber_location || "").toLowerCase().includes(q) ||
+        (doc.qualifications || "").toLowerCase().includes(q)
+      );
+    });
+  }, [doctors, doctorSearch, selectedSpecialty]);
 
   // Sync selected doctor from query param if available
   useEffect(() => {
@@ -238,7 +311,8 @@ function BookAppointmentContent() {
   const { data: myPatientProfile } = useQuery<any>({
     queryKey: ["my-patient-profile", user?.id],
     queryFn: () => apiClient<any>("/patients/me"),
-    enabled: user?.system_role === "PATIENT" && !selectedPatientId,
+    enabled: isPatientUser && !selectedPatientId,
+    retry: false,
   });
 
   useEffect(() => {
@@ -277,7 +351,20 @@ function BookAppointmentContent() {
     enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
   });
 
-  // 6. Fetch Existing Appointments to detect booked conflicts
+  // 6. Fetch Booked Slots across all patients for (selectedDoctorId, appointmentDate)
+  const { data: bookedSlotsData } = useQuery<{ booked_slots: string[] }>({
+    queryKey: ["booked-slots", selectedDoctorId, appointmentDate],
+    queryFn: () =>
+      apiClient<{ booked_slots: string[] }>("/appointments/booked-slots", {
+        params: {
+          doctor_id: selectedDoctorId,
+          date: appointmentDate,
+        },
+      }),
+    enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
+  });
+
+  // 6b. Fetch Existing Appointments (staff/doctor context fallback)
   const { data: existingApptsData } = useQuery<any>({
     queryKey: ["doctor-appointments-date", selectedDoctorId, appointmentDate],
     queryFn: () =>
@@ -291,6 +378,68 @@ function BookAppointmentContent() {
     enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
   });
 
+  // 6b. Fetch selected patient's existing appointments to block duplicate active bookings per doctor
+  const { data: patientApptsData } = useQuery<any>({
+    queryKey: ["patient-active-appointments", selectedPatientId || (isPatientUser ? "me" : "none")],
+    queryFn: () =>
+      apiClient<any>("/appointments", {
+        params: selectedPatientId ? { patient_id: selectedPatientId } : undefined,
+      }),
+    enabled: isPatientUser || !!selectedPatientId,
+  });
+
+  const activeApptByDoctorId = useMemo(() => {
+    const map = new Map<string, any>();
+    const list = Array.isArray(patientApptsData)
+      ? patientApptsData
+      : Array.isArray(patientApptsData?.items)
+      ? patientApptsData.items
+      : Array.isArray(patientApptsData?.data)
+      ? patientApptsData.data
+      : [];
+
+    list.forEach((appt: any) => {
+      const st = String(appt.status || "").toUpperCase();
+      const isFinished = st === "COMPLETED" || st === "CANCELLED" || st === "NO_SHOW";
+      if (!isFinished && appt.doctor_id) {
+        const key = String(appt.doctor_id);
+        if (!map.has(key)) {
+          map.set(key, appt);
+        }
+      }
+    });
+    return map;
+  }, [patientApptsData]);
+
+  const selectedDoctorActiveAppt = useMemo(() => {
+    if (!selectedDoctorId) return null;
+    return activeApptByDoctorId.get(String(selectedDoctorId)) || null;
+  }, [activeApptByDoctorId, selectedDoctorId]);
+
+  const formatActiveApptDateSlot = (appt: any) => {
+    if (!appt) return "Scheduled";
+    let datePart = "Scheduled";
+    if (appt.scheduled_date && /^\d{4}-\d{2}-\d{2}$/.test(appt.scheduled_date)) {
+      const [y, m, d] = appt.scheduled_date.split("-").map(Number);
+      datePart = new Date(y, m - 1, d).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+    } else if (appt.start_time) {
+      const dt = new Date(appt.start_time);
+      if (!isNaN(dt.getTime())) {
+        datePart = dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+      }
+    }
+    const timePart =
+      appt.time_slot ||
+      (appt.start_time
+        ? new Date(appt.start_time).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: true })
+        : "");
+    return timePart ? `${datePart} • ${timePart}` : datePart;
+  };
+
   // Generate interactive available time slots (parsing visiting hours with full-day fallback)
   const generatedSlots: string[] = useMemo(() => {
     if (!selectedDoctor) return DEFAULT_FALLBACK_SLOTS;
@@ -298,9 +447,18 @@ function BookAppointmentContent() {
     return parsed.length >= 2 ? parsed : DEFAULT_FALLBACK_SLOTS;
   }, [selectedDoctor]);
 
-  // Compute set of booked slots on that date
+  // Compute set of booked slots on that date across all patients
   const bookedSlotsSet = useMemo(() => {
     const booked = new Set<string>();
+
+    // From dedicated cross-patient /appointments/booked-slots endpoint
+    if (bookedSlotsData?.booked_slots && Array.isArray(bookedSlotsData.booked_slots)) {
+      bookedSlotsData.booked_slots.forEach((slotLabel) => {
+        if (slotLabel && String(slotLabel).trim()) {
+          booked.add(String(slotLabel).trim());
+        }
+      });
+    }
 
     // From slotsData (where is_available === false)
     if (slotsData?.slots && Array.isArray(slotsData.slots)) {
@@ -322,18 +480,29 @@ function BookAppointmentContent() {
       : [];
 
     appts.forEach((appt: any) => {
+      const matchesDate =
+        !appt.scheduled_date || appt.scheduled_date === appointmentDate;
       if (
+        matchesDate &&
         appt.status !== "CANCELLED" &&
-        appt.status !== "NO_SHOW" &&
-        appt.start_time
+        appt.status !== "NO_SHOW"
       ) {
-        const label = formatIsoToSlotLabel(appt.start_time);
+        const label =
+          (appt.time_slot && String(appt.time_slot).trim()) ||
+          (appt.start_time ? formatIsoToSlotLabel(appt.start_time) : "");
         if (label) booked.add(label);
       }
     });
 
     return booked;
-  }, [slotsData, existingApptsData]);
+  }, [bookedSlotsData, slotsData, existingApptsData, appointmentDate]);
+
+  // Clear selectedTimeSlot automatically if it becomes unavailable when changing dates/doctors
+  useEffect(() => {
+    if (selectedTimeSlot && bookedSlotsSet.has(selectedTimeSlot)) {
+      setSelectedTimeSlot(null);
+    }
+  }, [bookedSlotsSet, selectedTimeSlot]);
 
   // Filtered patients for dropdown search
   const filteredPatients = useMemo(() => {
@@ -392,20 +561,26 @@ function BookAppointmentContent() {
 
     const newErrors: Record<string, string> = {};
 
-    // 1. Validate Patient
-    if (!selectedPatientId && !isWalkinMode) {
-      newErrors.patient = "Please select a patient or toggle Walk-in registration";
-    }
-    if (isWalkinMode && !walkinFirstName.trim()) {
-      newErrors.walkinFirstName = "First name is required";
-    }
-    if (isWalkinMode && !walkinPhone.trim()) {
-      newErrors.walkinPhone = "Phone number is required";
+    // 1. Validate Patient (for staff/admin, either select patient or enter walk-in details)
+    if (!isPatientUser) {
+      if (!selectedPatientId && !isWalkinMode) {
+        newErrors.patient = "Please select a patient or toggle Walk-in registration";
+      }
+      if (isWalkinMode && !walkinFirstName.trim()) {
+        newErrors.walkinFirstName = "First name is required";
+      }
+      if (isWalkinMode && !walkinPhone.trim()) {
+        newErrors.walkinPhone = "Phone number is required";
+      }
     }
 
-    // 2. Validate Doctor
+    // 2. Validate Doctor & Duplicate Active Booking
     if (!selectedDoctorId) {
       newErrors.doctorId = "Please select a consulting doctor";
+    } else if (selectedDoctorActiveAppt) {
+      const msg = `You already have an active appointment (${selectedDoctorActiveAppt.appointment_number}) with this doctor on ${formatActiveApptDateSlot(selectedDoctorActiveAppt)}. Please complete or cancel it before booking again.`;
+      newErrors.doctorId = msg;
+      setSubmitError(msg);
     }
 
     // 3. Validate Date
@@ -435,21 +610,83 @@ function BookAppointmentContent() {
       return;
     }
 
+    const isCashPayment =
+      paymentMethod === "Cash" || paymentMethod === "Cash Counter";
+    const requiresSandbox =
+      (selectedPatientId || isPatientUser) && !isCashPayment;
+
+    if (requiresSandbox) {
+      setIsSandboxOpen(true);
+      return;
+    }
+
+    const resolvedCashRef =
+      transactionRef.trim() ||
+      (isCashPayment ? `CASH-${Date.now().toString().slice(-6)}` : null);
+
+    await executeBookingSubmit({
+      payment_method: isCashPayment ? "Cash" : paymentMethod,
+      transaction_ref: resolvedCashRef,
+      paid_amount: isCashPayment
+        ? 0
+        : Number(
+            (selectedDoctor as any)?.consultation_fee_bdt ??
+              selectedDoctor?.consultation_fee ??
+              0
+          ),
+    });
+  };
+
+  const executeBookingSubmit = async (paymentOverride?: {
+    payment_method: string;
+    transaction_ref: string | null;
+    paid_amount: number;
+  }) => {
     setIsSubmitting(true);
+    setSubmitError(null);
 
     try {
-      const { startIso, endIso } = convertSlotToIso(appointmentDate, selectedTimeSlot!);
+      const dateTrimmed = (appointmentDate || "").trim();
+      const dateMatch = dateTrimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+      if (!dateMatch) {
+        setSubmitError("Please choose a valid appointment date (YYYY-MM-DD).");
+        setIsSubmitting(false);
+        return;
+      }
+      const normalizedDate = dateMatch[1];
+      const exactSlot = (selectedTimeSlot || "").trim();
+      if (!exactSlot) {
+        setSubmitError("Please choose an available time slot.");
+        setIsSubmitting(false);
+        return;
+      }
+      const resolvedDoctorId = String(selectedDoctor?.id || selectedDoctorId);
+      const { startIso, endIso } = convertSlotToIso(normalizedDate, exactSlot);
 
-      if (selectedPatientId) {
-        // Standard Atomic Booking via POST /api/v1/appointments
+      if (selectedPatientId || isPatientUser) {
+        const resolvedFee = Number(
+          paymentOverride?.paid_amount ??
+            (selectedDoctor as any)?.consultation_fee_bdt ??
+            selectedDoctor?.consultation_fee ??
+            0
+        );
+        // Standard Atomic Prepaid Booking via POST /api/v1/appointments
         const payload = {
-          patient_id: selectedPatientId,
-          doctor_id: selectedDoctorId,
-          appointment_type: visitType || "IN_PERSON",
+          ...(selectedPatientId ? { patient_id: selectedPatientId } : {}),
+          doctor_id: resolvedDoctorId,
+          appointment_type: visitType === "FOLLOW_UP" ? "FOLLOW_UP" : "IN_PERSON",
+          scheduled_date: normalizedDate,
+          time_slot: exactSlot,
           start_time: startIso,
           end_time: endIso,
           reason_for_visit: chiefComplaint.trim(),
           internal_notes: internalNotes.trim() || null,
+          payment_method: paymentOverride?.payment_method || paymentMethod,
+          paid_amount: resolvedFee,
+          transaction_ref:
+            paymentOverride?.transaction_ref !== undefined
+              ? paymentOverride.transaction_ref
+              : transactionRef.trim() || null,
         };
 
         await apiClient<any>("/appointments", {
@@ -469,8 +706,10 @@ function BookAppointmentContent() {
           emergency_contact_name: walkinEmergencyName.trim() || `${walkinFirstName} Attendant`,
           emergency_contact_relation: "Relative",
           emergency_contact_phone: walkinEmergencyPhone.trim() || walkinPhone.trim(),
-          doctor_id: selectedDoctorId,
-          appointment_date: appointmentDate,
+          doctor_id: resolvedDoctorId,
+          appointment_date: normalizedDate,
+          scheduled_date: normalizedDate,
+          time_slot: exactSlot,
           start_time: startIso,
           end_time: endIso,
           visit_type: visitType === "FOLLOW_UP" ? "FOLLOW_UP" : "NEW_CONSULTATION",
@@ -483,20 +722,43 @@ function BookAppointmentContent() {
         });
       }
 
-      // Success! Invalidate queries & redirect
-      setToastMessage("Appointment successfully registered! Redirecting to Appointments Desk...");
+      // Success! Invalidate queries & redirect based on role
+      const usedMethod = (paymentOverride?.payment_method || paymentMethod || "").toLowerCase();
+      const bookedViaCashHold = usedMethod === "cash" || usedMethod === "cash counter";
+      const successRedirect = isPatientUser ? "/patient/dashboard" : "/dashboard/appointments";
+      setToastMessage(
+        bookedViaCashHold
+          ? "1-Hour Cash Hold created & invoice generated! Complete payment at Accounts Counter within 1 hour."
+          : isPatientUser
+          ? "Appointment confirmed! Redirecting to your Patient Portal..."
+          : "Appointment successfully registered! Redirecting to Appointments Desk..."
+      );
       queryClient.invalidateQueries({ queryKey: ["appointments"] });
+      queryClient.invalidateQueries({ queryKey: ["booked-slots"] });
+      queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
+      queryClient.invalidateQueries({ queryKey: ["patient-active-appointments"] });
       queryClient.invalidateQueries({ queryKey: ["clinical-patients"] });
       queryClient.invalidateQueries({ queryKey: ["doctor-slots"] });
       queryClient.invalidateQueries({ queryKey: ["live-queue"] });
 
       setTimeout(() => {
-        router.push("/dashboard/appointments");
+        router.push(successRedirect);
       }, 750);
     } catch (err: any) {
       console.error("Booking error:", err);
+      const rawDetail =
+        err?.response?.data?.detail ??
+        err?.data?.detail ??
+        err?.detail ??
+        err?.message;
+      const formattedDetail =
+        typeof rawDetail === "string"
+          ? rawDetail
+          : Array.isArray(rawDetail)
+          ? rawDetail.map((d: any) => d?.msg || JSON.stringify(d)).join("; ")
+          : null;
       setSubmitError(
-        err?.message ||
+        formattedDetail ||
           "Failed to book appointment. Doctor may have an overlapping consultation in this slot. Please pick another slot."
       );
       setIsSubmitting(false);
@@ -882,6 +1144,60 @@ function BookAppointmentContent() {
             )}
           </div>
 
+          {/* Doctor Search Input & Dynamic Specialty Category Pills */}
+          {!loadingDoctors && doctors.length > 0 && (
+            <div className="space-y-2.5 pt-1">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={doctorSearch}
+                    onChange={(e) => setDoctorSearch(e.target.value)}
+                    placeholder="Search doctor by name, specialty, or room..."
+                    className="w-full pl-9 pr-8 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 text-slate-800 font-medium transition"
+                  />
+                  {doctorSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setDoctorSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded-full"
+                      title="Clear doctor search"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <span className="text-xs font-medium text-slate-600 tabular-nums">
+                  Showing <strong className="text-slate-900">{filteredDoctors.length}</strong> of{" "}
+                  <strong className="text-slate-900">{doctors.length}</strong> doctors
+                </span>
+              </div>
+
+              {specialtyCategories.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {specialtyCategories.map((cat) => {
+                    const active = selectedSpecialty === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedSpecialty(cat)}
+                        className={`px-3 py-1 rounded-full text-xs font-semibold border transition-all duration-150 cursor-pointer ${
+                          active
+                            ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200"
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
             {loadingDoctors ? (
               <div className="col-span-full py-8 text-center text-xs text-slate-400">
@@ -892,8 +1208,24 @@ function BookAppointmentContent() {
               <div className="col-span-full py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
                 No active doctors found in clinic roster.
               </div>
+            ) : filteredDoctors.length === 0 ? (
+              <div className="col-span-full py-8 px-4 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 space-y-2.5">
+                <p className="text-xs font-semibold text-slate-700">
+                  No doctors match your current search or specialty filter.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDoctorSearch("");
+                    setSelectedSpecialty("All");
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
             ) : (
-              doctors.map((doc) => {
+              filteredDoctors.map((doc) => {
                 const isSelected = String(selectedDoctorId) === String(doc.id);
                 const formattedName = formatDoctorName(doc.first_name, doc.last_name);
                 const activeLeave = doc.confirmed_leaves?.find(
@@ -903,24 +1235,30 @@ function BookAppointmentContent() {
                     appointmentDate <= l.end_date
                 );
                 const hasLeave = !!activeLeave;
+                const activeBooking = activeApptByDoctorId.get(String(doc.id));
+                const hasActiveBooking = !!activeBooking;
+                const isCardDisabled = hasLeave || hasActiveBooking;
                 const initials = `${doc.first_name?.[0] || "D"}${doc.last_name?.[0] || "R"}`.toUpperCase();
 
                 return (
                   <button
                     key={doc.id}
                     type="button"
-                    disabled={hasLeave}
+                    disabled={isCardDisabled}
                     onClick={() => {
+                      if (hasActiveBooking) return;
                       setSelectedDoctorId(String(doc.id));
                       setSelectedTimeSlot(null);
                       setErrors((prev) => ({ ...prev, doctorId: "" }));
                     }}
-                    className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between gap-3 cursor-pointer group relative ${
-                      isSelected
-                        ? "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-500/30 shadow-xs"
+                    className={`p-3.5 rounded-xl border text-left transition-all duration-200 flex flex-col justify-between gap-3 group relative ${
+                      hasActiveBooking
+                        ? "bg-amber-50/50 border-amber-300 opacity-85 cursor-not-allowed"
+                        : isSelected
+                        ? "bg-[var(--brand-soft-tint)]/80 border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]/30 shadow-xs cursor-pointer"
                         : hasLeave
                         ? "bg-slate-50/80 border-slate-200 opacity-60 cursor-not-allowed"
-                        : "bg-white border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/20 shadow-2xs"
+                        : "interactive-card bg-white border-slate-200 shadow-2xs"
                     }`}
                   >
                     <div className="flex items-start gap-3">
@@ -954,6 +1292,14 @@ function BookAppointmentContent() {
                           <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
                           <span className="truncate">{doc.chamber_location || "OPD Chamber 101"}</span>
                         </div>
+                        {hasActiveBooking && (
+                          <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 mt-1.5 max-w-full">
+                            <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                            <span className="truncate">
+                              Active Booking Exists • {formatActiveApptDateSlot(activeBooking)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -977,6 +1323,20 @@ function BookAppointmentContent() {
               })
             )}
           </div>
+
+          {selectedDoctorActiveAppt && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-2.5 text-xs text-amber-950">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Active Appointment Already Exists: </span>
+                This patient already has an active appointment (
+                <span className="font-mono font-bold">{selectedDoctorActiveAppt.appointment_number}</span>
+                ) scheduled with this doctor on{" "}
+                <strong>{formatActiveApptDateSlot(selectedDoctorActiveAppt)}</strong> (Status:{" "}
+                <strong>{selectedDoctorActiveAppt.status}</strong>). Please complete or cancel it before booking again.
+              </div>
+            </div>
+          )}
 
           {errors.doctorId && (
             <p className="text-xs text-rose-600 mt-1.5 flex items-center gap-1 font-medium">
@@ -1014,7 +1374,7 @@ function BookAppointmentContent() {
                 <input
                   id="field-appointmentDate"
                   type="date"
-                  min={new Date().toISOString().split("T")[0]}
+                  min={getLocalDateYYYYMMDD()}
                   value={appointmentDate}
                   onChange={(e) => {
                     setAppointmentDate(e.target.value);
@@ -1109,18 +1469,20 @@ function BookAppointmentContent() {
                         setSelectedTimeSlot(slotStr);
                         setErrors((prev) => ({ ...prev, timeSlot: "" }));
                       }}
-                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold border transition flex items-center justify-center gap-1.5 ${
+                      className={`py-2 px-2.5 rounded-lg text-xs font-semibold border transition-all duration-150 flex items-center justify-center gap-1.5 ${
                         isSelected
-                          ? "bg-[var(--brand-button,#047857)] text-white border-transparent shadow-xs ring-2 ring-[var(--brand-button,#047857)]/30 font-bold"
+                          ? "btn-brand-primary bg-[var(--brand-button,#047857)] text-white border-transparent shadow-xs ring-2 ring-[var(--brand-button,#047857)]/30 font-bold"
                           : isBooked
                           ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed line-through"
-                          : "bg-white text-slate-700 border-slate-200 hover:border-emerald-400 hover:bg-emerald-50/40"
+                          : "btn-brand-secondary bg-white text-slate-700 border-slate-200"
                       }`}
                     >
                       <Clock className="w-3.5 h-3.5 shrink-0" />
                       <span>{slotStr}</span>
                       {isBooked && (
-                        <span className="text-[10px] text-slate-400 no-underline ml-0.5">(Booked)</span>
+                        <span className="text-[10px] font-bold text-rose-500 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded no-underline ml-0.5">
+                          Booked
+                        </span>
                       )}
                     </button>
                   );
@@ -1198,35 +1560,180 @@ function BookAppointmentContent() {
           </div>
         </div>
 
+        {/* PREPAID SLOT CHECKOUT CARD */}
+        {(() => {
+          const checkoutFee = Number(
+            (selectedDoctor as any)?.consultation_fee_bdt ??
+              selectedDoctor?.consultation_fee ??
+              0
+          );
+          const methods = isStaffOrAdmin
+            ? ["bKash", "Nagad", "SSLCommerz Online", "Card / POS", "Cash"]
+            : ["bKash", "Nagad", "SSLCommerz Online", "Card / POS", "Cash"];
+          return (
+            <div className="bg-gradient-to-br from-emerald-50/80 via-white to-teal-50/50 border border-emerald-200 rounded-xl p-5 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-emerald-100">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-2xs">
+                    <CreditCard className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Prepaid Slot Checkout &amp; Instant Confirmation
+                    </h2>
+                    <p className="text-[11px] text-slate-500">
+                      Lock your selected consultation slot upfront — no waiting in billing queues
+                    </p>
+                  </div>
+                </div>
+                <div className="bg-white border border-emerald-200 rounded-xl px-4 py-2 text-right shadow-2xs">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Consultation Fee
+                  </span>
+                  <span className="text-lg font-black text-emerald-700 font-mono">
+                    ৳{checkoutFee.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-2">
+                    Select Payment Method <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {methods.map((method) => {
+                      const active = paymentMethod === method;
+                      return (
+                        <button
+                          key={method}
+                          type="button"
+                          onClick={() => setPaymentMethod(method)}
+                          className={`interactive-card px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center justify-between transition ${
+                            active
+                              ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-emerald-300"
+                          }`}
+                        >
+                          <span className="truncate">{method}</span>
+                          {active && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 ml-1" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                      Transaction ID / Reference{" "}
+                      <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <div className="relative">
+                      <Banknote className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={transactionRef}
+                        onChange={(e) => setTransactionRef(e.target.value)}
+                        placeholder="e.g. TXN-984312 or POS Receipt #"
+                        className="w-full pl-9 pr-3 py-2 rounded-xl text-xs bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
+
+                  {(paymentMethod === "Cash" || paymentMethod === "Cash Counter") && (
+                    <div className="p-3 rounded-xl bg-amber-100/90 border border-amber-300 flex items-start gap-2 text-xs text-amber-950 font-medium">
+                      <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Selecting Cash generates an unpaid invoice and holds this slot for 1 hour. Please complete payment at the Accounts Counter within 1 hour or the slot will automatically cancel and release.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="p-3 rounded-xl bg-amber-50/90 border border-amber-200 flex items-start gap-2 text-[11px] text-amber-900">
+                    <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Cancellation Policy:</strong> Pay now to lock your slot. Cancellations made at least{" "}
+                      <strong>5 hours</strong> before the visit receive an{" "}
+                      <strong>80% refund</strong> (৳{Math.round(checkoutFee * 0.8).toLocaleString()} refunded; 20% fee retained).
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* STEP 3: CONFIRM & SUBMIT ACTIONS */}
         <div className="flex flex-col sm:flex-row items-center justify-end gap-3 pt-2">
           <button
             type="button"
-            onClick={() => router.push("/dashboard/appointments")}
-            className="w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition"
+            onClick={() => router.push(isPatientUser ? "/patient/dashboard" : "/dashboard/appointments")}
+            className="btn-brand-secondary w-full sm:w-auto px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 transition-all duration-150 cursor-pointer"
           >
             Cancel
           </button>
 
           <button
             type="submit"
-            disabled={isSubmitting || !!doctorLeaveOnDate}
-            className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50"
+            disabled={isSubmitting || !!doctorLeaveOnDate || !!selectedDoctorActiveAppt}
+            className="btn-brand-primary w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-bold shadow-sm hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {isSubmitting ? (
               <>
                 <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Registering Consultation...</span>
+                <span>Processing Payment &amp; Locking Slot...</span>
               </>
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Confirm Booking</span>
+                <span>
+                  {(() => {
+                    const fee = Number(
+                      (selectedDoctor as any)?.consultation_fee_bdt ??
+                        selectedDoctor?.consultation_fee ??
+                        0
+                    );
+                    if (paymentMethod === "Cash" || paymentMethod === "Cash Counter") {
+                      return "Generate Cash Invoice & Hold Slot (1 Hr)";
+                    }
+                    return fee > 0
+                      ? `Proceed to Pay ৳${fee.toLocaleString()}`
+                      : "Proceed to Sandbox Checkout";
+                  })()}
+                </span>
               </>
             )}
           </button>
         </div>
       </form>
+
+      <PaymentSandboxModal
+        isOpen={isSandboxOpen}
+        onClose={() => setIsSandboxOpen(false)}
+        amount={Number(
+          (selectedDoctor as any)?.consultation_fee_bdt ??
+            selectedDoctor?.consultation_fee ??
+            0
+        )}
+        initialMethod={paymentMethod}
+        doctorName={selectedDoctor ? formatDoctorName(selectedDoctor) : undefined}
+        appointmentSummary={
+          selectedTimeSlot
+            ? `${appointmentDate} • ${selectedTimeSlot}`
+            : appointmentDate
+        }
+        onPaymentSuccess={(res) => {
+          setIsSandboxOpen(false);
+          setPaymentMethod(res.payment_method);
+          setTransactionRef(res.transaction_ref);
+          executeBookingSubmit({
+            payment_method: res.payment_method,
+            transaction_ref: res.transaction_ref,
+            paid_amount: res.paid_amount,
+          });
+        }}
+      />
     </div>
   );
 }

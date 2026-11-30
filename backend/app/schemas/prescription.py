@@ -70,6 +70,14 @@ class PrescriptionResponse(BaseModel):
         from_attributes = True
 
 
+class ConsultationLabTestItem(BaseModel):
+    lab_test_id: Optional[str] = None
+    test_name: str
+    test_code: Optional[str] = None
+    fee_bdt: Optional[float] = 0.0
+    notes: Optional[str] = None
+
+
 class DirectConsultationPrescriptionCreate(BaseModel):
     appointment_id: uuid.UUID
     symptoms: Optional[str] = None
@@ -80,6 +88,7 @@ class DirectConsultationPrescriptionCreate(BaseModel):
     diet_instructions: Optional[str] = None
     follow_up_date: Optional[date] = None
     items: List[PrescriptionItemCreate] = []
+    lab_tests: List[ConsultationLabTestItem] = Field(default_factory=list)
 
 
 class PrescriptionListItemResponse(BaseModel):

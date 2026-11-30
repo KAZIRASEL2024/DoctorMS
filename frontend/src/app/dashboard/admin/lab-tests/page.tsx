@@ -696,8 +696,8 @@ export default function AdminLabTestsPage() {
               <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                 <table className="min-w-[850px] w-full text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Test Code</th>
+                    <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Test Code</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Investigation / Test Name</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Department</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Sample Type</th>
@@ -709,7 +709,7 @@ export default function AdminLabTestsPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredTests.map((test) => (
-                      <tr key={test.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={test.id} className="interactive-row transition-colors duration-150">
                         {/* Code */}
                         <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                           <div className="flex items-center gap-1.5">
@@ -873,8 +873,8 @@ export default function AdminLabTestsPage() {
               <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                 <table className="min-w-[950px] w-full text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Order ID</th>
+                    <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Order ID</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Patient (EMR)</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Investigation Test</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Ordered By</th>
@@ -889,7 +889,7 @@ export default function AdminLabTestsPage() {
                       const isProcessing = report.status === "Processing";
 
                       return (
-                        <tr key={report.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={report.id} className="interactive-row transition-colors duration-150">
                           {/* Order ID */}
                           <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                             <span className="font-mono font-bold text-slate-900 text-xs bg-slate-100 px-2 py-1 rounded-md border border-slate-200">
@@ -907,7 +907,7 @@ export default function AdminLabTestsPage() {
                                   phone: report.patient_phone,
                                 })
                               }
-                              className="font-bold text-slate-900 hover:text-emerald-600 transition flex items-center gap-1 group text-left cursor-pointer"
+                              className="clickable-trigger font-bold text-slate-900 flex items-center gap-1 group text-left cursor-pointer"
                               title="Open Patient Profile"
                             >
                               <span>{report.patient_name}</span>
@@ -921,7 +921,7 @@ export default function AdminLabTestsPage() {
                                     phone: report.patient_phone,
                                   })
                                 }
-                                className="text-emerald-700 font-medium hover:underline cursor-pointer"
+                                className="clickable-trigger text-emerald-700 font-medium cursor-pointer"
                               >
                                 MRN: {report.patient_mrn || "N/A"}
                               </button>
@@ -945,7 +945,7 @@ export default function AdminLabTestsPage() {
                                   name: report.ordered_by_doctor,
                                 })
                               }
-                              className="font-medium text-slate-800 hover:text-emerald-600 hover:underline text-left cursor-pointer"
+                              className="clickable-trigger font-medium text-slate-800 text-left cursor-pointer"
                               title="Open Doctor Profile"
                             >
                               {report.ordered_by_doctor || "Physician"}
