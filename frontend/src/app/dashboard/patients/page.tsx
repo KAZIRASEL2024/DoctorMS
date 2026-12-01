@@ -33,6 +33,7 @@ import {
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
 import { useProfilePreview } from "@/context/profile-preview-context";
+import { resolveImageUrl } from "@/lib/utils";
 
 export default function PatientsListPage() {
   const queryClient = useQueryClient();
@@ -296,34 +297,52 @@ export default function PatientsListPage() {
                       </button>
                     </td>
                     <td className="py-3.5 px-4">
-                      <button
-                        onClick={() =>
-                          openPatientProfile(p.id, {
-                            name: `${p.first_name} ${p.last_name}`.trim(),
-                            mrn: p.mrn,
-                            phone: p.phone,
-                            email: p.email,
-                            gender: p.gender,
-                            blood_group: p.blood_group,
-                          })
-                        }
-                        className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block"
-                        title="Click to view Patient Profile"
-                      >
-                        {p.first_name} {p.last_name}
-                      </button>
-                      <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
-                        <Mail className="w-3 h-3 text-slate-500 shrink-0" />
-                        <span className="truncate">{p.email || "No login email"}</span>
-                      </div>
-                      {labCount > 0 && (
-                        <div className="mt-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <FlaskConical className="w-3 h-3 text-emerald-600" />
-                            {labCount} Lab Report{labCount > 1 ? "s" : ""}
-                          </span>
+                      <div className="flex items-center gap-3">
+                        {p.avatar_url ? (
+                          <img
+                            src={resolveImageUrl(p.avatar_url)}
+                            alt={`${p.first_name} ${p.last_name}`}
+                            className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = "none";
+                            }}
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm border border-emerald-200 shrink-0">
+                            {(p.first_name?.[0] || "") + (p.last_name?.[0] || "") || "P"}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <button
+                            onClick={() =>
+                              openPatientProfile(p.id, {
+                                name: `${p.first_name} ${p.last_name}`.trim(),
+                                mrn: p.mrn,
+                                phone: p.phone,
+                                email: p.email,
+                                gender: p.gender,
+                                blood_group: p.blood_group,
+                              })
+                            }
+                            className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block truncate"
+                            title="Click to view Patient Profile"
+                          >
+                            {p.first_name} {p.last_name}
+                          </button>
+                          <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
+                            <Mail className="w-3 h-3 text-slate-500 shrink-0" />
+                            <span className="truncate">{p.email || "No login email"}</span>
+                          </div>
+                          {labCount > 0 && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <FlaskConical className="w-3 h-3 text-emerald-600" />
+                                {labCount} Lab Report{labCount > 1 ? "s" : ""}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600">
                       {p.gender} • {p.date_of_birth}

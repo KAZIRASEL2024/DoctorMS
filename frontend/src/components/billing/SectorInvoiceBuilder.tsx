@@ -94,6 +94,13 @@ export function SectorInvoiceBuilder({
     genSubtotal - Math.min(genSubtotal, Math.max(0, Number(genDiscount) || 0))
   );
 
+  // Live commercial calculation (percent-based discount + partial due)
+  const genDiscountPercent = genSubtotal > 0 ? (Math.min(genSubtotal, Math.max(0, Number(genDiscount) || 0)) / genSubtotal) * 100 : 0;
+  const genNetPayable = genTotalBdt;
+  const genInitialPaid = genPaymentStatus === "Paid" ? genNetPayable : 0;
+  const genRemainingDue = Math.max(0, genNetPayable - genInitialPaid);
+  const genNeedsAdminApproval = genDiscountPercent > 10.0;
+
   const createSectorInvoiceMutation = useMutation({
     mutationFn: async (overridePayment?: {
       payment_method: string;
@@ -433,7 +440,9 @@ export function SectorInvoiceBuilder({
           )}
 
           <div className="lg:col-span-2">
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">Discount (৳)</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              Discount (৳) — {genDiscountPercent.toFixed(1)}%
+            </label>
             <input
               type="number"
               min={0}
@@ -442,6 +451,30 @@ export function SectorInvoiceBuilder({
               onChange={(e) => setGenDiscount(parseFloat(e.target.value) || 0)}
               className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs font-mono font-bold bg-slate-50 focus:bg-white"
             />
+            {/* Live financial summary */}
+            <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500 font-semibold">Subtotal</div>
+                <div className="font-mono font-bold text-slate-900">৳{genSubtotal.toLocaleString()}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500 font-semibold">Net Payable</div>
+                <div className="font-mono font-bold text-slate-900">৳{genNetPayable.toLocaleString()}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500 font-semibold">Initial Paid</div>
+                <div className="font-mono font-bold text-emerald-700">৳{genInitialPaid.toLocaleString()}</div>
+              </div>
+              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200">
+                <div className="text-slate-500 font-semibold">Remaining Due</div>
+                <div className="font-mono font-bold text-rose-600">৳{genRemainingDue.toLocaleString()}</div>
+              </div>
+            </div>
+            {genNeedsAdminApproval && (
+              <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                ⚠ Requires Admin Approval (Discount &gt; 10%)
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-2 flex justify-end">

@@ -1,14 +1,25 @@
 """Thin HTTP router for Hospital Billing, Invoicing, and Payment Collection."""
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, require_roles, TenantContext
 from app.models.user import User, ClinicRole, SystemRole
-from app.schemas.billing import InvoiceResponse, ConfirmUnitBillRequest, ConfirmPaymentRequest
+from app.schemas.billing import (
+    InvoiceResponse,
+    ConfirmUnitBillRequest,
+    ConfirmPaymentRequest,
+    CollectDueRequest,
+    ApproveDiscountRequest,
+    CancelRefundRequest,
+    CancellationLogResponse,
+    ShiftCloseRequest,
+    ShiftVerifyRequest,
+)
 from app.services import billing_service
+from app.services import shift_service
 from app.services.billing_service import (
     SectorInvoiceCreateRequest,
     SectorInvoiceItemInput,
@@ -18,6 +29,7 @@ from app.services.billing_service import (
 router = APIRouter(prefix="/billing", tags=["Billing & Invoices"])
 invoices_router = APIRouter(prefix="/invoices", tags=["Invoices API"])
 reception_router = APIRouter(prefix="/reception", tags=["Reception Desk API"])
+accounts_router = APIRouter(prefix="/accounts", tags=["Accounts & Shift Handover"])
 
 
 @router.get("/invoices", response_model=List[InvoiceResponse])
@@ -169,3 +181,107 @@ async def print_invoice_html(
     """Returns a clinical-grade print-ready A4 Money Receipt in BDT with clinic letterhead."""
     html = await billing_service.render_printable_receipt_html(db, invoice_id, tenant)
     return Response(content=html, media_type="text/html")
+
+
+_BILLING_STAFF_ROLES = [
+    ClinicRole.CLINIC_ADMIN,
+    ClinicRole.ACCOUNTANT,
+    ClinicRole.RECEPTIONIST,
+    ClinicRole.DOCTOR,
+    SystemRole.ACCOUNTANT,
+    SystemRole.SUPER_ADMIN,
+]
+
+
+@router.post("/invoices/{invoice_id}/collect-due")
+@invoices_router.post("/{invoice_id}/collect-due")
+async def collect_due_endpoint(
+    invoice_id: uuid.UUID,
+    payload: CollectDueRequest,
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Collects a partial/due payment and returns the updated invoice plus a receipt payload."""
+    return await billing_service.collect_due_payment(db, invoice_id, payload, current_user, tenant)
+
+
+@router.post("/invoices/{invoice_id}/approve-discount", response_model=InvoiceResponse)
+@invoices_router.post("/{invoice_id}/approve-discount", response_model=InvoiceResponse)
+async def approve_discount_endpoint(
+    invoice_id: uuid.UUID,
+    payload: ApproveDiscountRequest,
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, SystemRole.SUPER_ADMIN])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approves or rejects a pending discount (admin only)."""
+    return await billing_service.approve_discount(db, invoice_id, payload, current_user, tenant)
+
+
+@router.post("/invoices/{invoice_id}/cancel-refund", response_model=InvoiceResponse)
+@invoices_router.post("/{invoice_id}/cancel-refund", response_model=InvoiceResponse)
+async def cancel_refund_endpoint(
+    invoice_id: uuid.UUID,
+    payload: CancelRefundRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Cancels an invoice and optionally records a refund, writing an immutable audit log."""
+    ip_address = request.client.host if request.client else None
+    return await billing_service.cancel_refund_invoice(db, invoice_id, payload, current_user, tenant, ip_address)
+
+
+@router.get("/cancellation-logs", response_model=List[CancellationLogResponse])
+async def list_cancellation_logs_endpoint(
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns the invoice cancellation & refund audit log for the clinic."""
+    return await billing_service.list_cancellation_logs(db, tenant)
+
+
+@accounts_router.get("/shift-preview")
+async def shift_preview_endpoint(
+    shift_name: str = Query("FULL_DAY"),
+    date: Optional[str] = Query(None),
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Aggregates the current staff's (or clinic's) collections for the active shift window."""
+    return await shift_service.build_shift_preview(db, tenant, current_user, shift_name, date)
+
+
+@accounts_router.post("/shift-close")
+async def shift_close_endpoint(
+    payload: ShiftCloseRequest,
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Saves the shift closing (cash drawer reconciliation) and returns a handover summary."""
+    return await shift_service.close_shift(db, tenant, current_user, payload)
+
+
+@accounts_router.get("/shift-closings")
+async def shift_closings_endpoint(
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists all shift closings for the clinic (handover register)."""
+    return await shift_service.list_closings(db, tenant)
+
+
+@accounts_router.post("/shift-closings/{closing_id}/verify")
+async def shift_verify_endpoint(
+    closing_id: uuid.UUID,
+    payload: ShiftVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, SystemRole.SUPER_ADMIN])),
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin/owner sign-off on a submitted shift closing."""
+    return await shift_service.verify_closing(db, tenant, current_user, closing_id, payload)

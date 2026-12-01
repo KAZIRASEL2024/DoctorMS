@@ -28,6 +28,13 @@ export interface BillingInvoiceDTO extends InvoiceModalData {
   notes?: string;
   change_returned?: number;
   line_items?: BillingLineItemDTO[];
+  status?: string;
+  discount_percent?: number;
+  discount_approval_status?: string;
+  due_amount?: number;
+  net_total_amount?: number;
+  refund_amount?: number;
+  cancel_reason?: string;
 }
 
 export interface PendingUnitDTO {

@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.deps import TenantContext, log_audit_event
 from app.models.appointment import Appointment, AppointmentStatus
-from app.models.billing import Invoice, InvoiceItem, PaymentTransaction, InvoiceStatus, PaymentMode, InvoiceItemType
+from app.models.billing import Invoice, InvoiceItem, PaymentTransaction, InvoiceStatus, PaymentMode, InvoiceItemType, DiscountApprovalStatus, InvoiceCancellationLog
 from app.models.patient import Patient
 from app.models.unit import HospitalUnit
 from app.models.doctor import DoctorProfile
@@ -20,6 +20,7 @@ from app.models.nurse import NurseBooking, NurseReview
 from app.models.emr import PatientLabReport
 from app.schemas.billing import InvoiceResponse, ConfirmUnitBillRequest, ConfirmPaymentRequest, LineItemBreakdown
 from app.services.appointment_service import expire_unpaid_cash_holds
+from app.services import commission_service
 
 
 class SectorInvoiceItemInput(BaseModel):
@@ -37,6 +38,8 @@ class SectorInvoiceCreateRequest(BaseModel):
     payment_method: Optional[str] = "Cash"
     transaction_ref: Optional[str] = None
     notes: Optional[str] = None
+    referred_by_doctor_id: Optional[uuid.UUID] = None
+    referred_by_referral_doctor_id: Optional[uuid.UUID] = None
 
 
 _SECTOR_META = {
@@ -246,6 +249,20 @@ def map_invoice_response(
         submitted_rating=submitted_rating,
         change_returned=change_returned,
         line_items=line_items,
+        discount_percent=float(getattr(inv, "discount_percent", 0.0) or 0.0),
+        discount_approval_status=(getattr(inv, "discount_approval_status", None).value if getattr(inv, "discount_approval_status", None) else "NONE"),
+        discount_approved_by=getattr(inv, "discount_approved_by", None),
+        net_total_amount=float(getattr(inv, "net_total_amount", None) or inv.total_amount),
+        due_amount=due,
+        refund_amount=float(getattr(inv, "refund_amount", None) or 0.0),
+        refund_method=getattr(inv, "refund_method", None),
+        cancelled_by=getattr(inv, "cancelled_by", None),
+        cancelled_at=getattr(inv, "cancelled_at", None),
+        cancel_reason=getattr(inv, "cancel_reason", None),
+        refunded_by=getattr(inv, "refunded_by", None),
+        refunded_at=getattr(inv, "refunded_at", None),
+        referred_by_doctor_id=getattr(inv, "referred_by_doctor_id", None),
+        referred_by_referral_doctor_id=getattr(inv, "referred_by_referral_doctor_id", None),
         items=[],
         payments=[],
     )
@@ -490,6 +507,7 @@ async def create_sector_wise_invoice(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice total must be greater than ৳0.")
 
     discount_val = min(subtotal, max(0.0, round(float(payload.discount_amount or 0.0), 2)))
+    discount_percent = round((discount_val / subtotal) * 100, 2) if subtotal > 0 else 0.0
     total_bdt = round(max(0.0, subtotal - discount_val), 2)
     is_paid_now = (payload.payment_status or "").strip().lower() == "paid"
     clean_method = (payload.payment_method or "Cash").strip() or "Cash"
@@ -499,6 +517,38 @@ async def create_sector_wise_invoice(
         else (f"TXN-{uuid.uuid4().hex[:8].upper()}" if is_paid_now else None)
     )
 
+    # Discount approval rule: non-admin staff capped at 10%.
+    user_role = getattr(current_user, "system_role", None)
+    clinic_role = None
+    for m in getattr(current_user, "clinic_memberships", []) or []:
+        if getattr(m, "clinic_id", None) == tenant.clinic_id:
+            clinic_role = m.role
+            break
+    is_admin = (
+        user_role == SystemRole.SUPER_ADMIN
+        or clinic_role == ClinicRole.CLINIC_ADMIN
+    )
+    discount_status = DiscountApprovalStatus.NONE
+    needs_admin_approval = (not is_admin) and discount_percent > 10.0
+    if needs_admin_approval:
+        discount_status = DiscountApprovalStatus.PENDING_ADMIN
+    elif discount_percent > 0 and is_admin:
+        discount_status = DiscountApprovalStatus.APPROVED
+
+    # Determine initial paid / due / status
+    initial_paid = total_bdt if is_paid_now else 0.0
+    initial_due = round(max(0.0, total_bdt - initial_paid), 2)
+    if needs_admin_approval:
+        inv_status = InvoiceStatus.PENDING_DISCOUNT_APPROVAL
+    elif is_paid_now:
+        inv_status = InvoiceStatus.PAID
+    elif initial_paid > 0 and initial_due > 0:
+        inv_status = InvoiceStatus.PARTIAL
+    elif initial_paid > 0 and initial_due <= 0:
+        inv_status = InvoiceStatus.PAID
+    else:
+        inv_status = InvoiceStatus.UNPAID
+
     inv_num = await generate_invoice_number(db, tenant.clinic_id)
     summary_desc = ", ".join(it.description.strip() for it in payload.items if it.description.strip())[:240]
 
@@ -506,17 +556,17 @@ async def create_sector_wise_invoice(
         clinic_id=tenant.clinic_id,
         patient_id=patient.id,
         invoice_number=inv_num,
-        status=InvoiceStatus.PAID if is_paid_now else InvoiceStatus.ISSUED,
+        status=inv_status,
         bill_type=bill_type_label,
         description=f"{bill_type_label}: {summary_desc}"[:250],
         amount_bdt=total_bdt,
-        paid_amount_bdt=total_bdt if is_paid_now else 0.0,
-        due_amount_bdt=0.0 if is_paid_now else total_bdt,
-        payment_status="Paid" if is_paid_now else "Due",
-        payment_method=clean_method if is_paid_now else None,
-        transaction_ref=clean_tx if is_paid_now else None,
-        confirmed_by_receptionist_id=current_user.id if is_paid_now else None,
-        paid_at=datetime.now(timezone.utc) if is_paid_now else None,
+        paid_amount_bdt=initial_paid,
+        due_amount_bdt=initial_due,
+        payment_status="Paid" if initial_due <= 0 else ("Due" if initial_paid <= 0 else "Partial"),
+        payment_method=clean_method if initial_paid > 0 else None,
+        transaction_ref=clean_tx if initial_paid > 0 else None,
+        confirmed_by_receptionist_id=current_user.id if initial_paid > 0 else None,
+        paid_at=datetime.now(timezone.utc) if initial_paid > 0 else None,
         issue_date=date.today(),
         due_date=date.today(),
         subtotal=subtotal,
@@ -524,8 +574,15 @@ async def create_sector_wise_invoice(
         tax_rate_percent=0.00,
         tax_amount=0.00,
         total_amount=total_bdt,
-        paid_amount=total_bdt if is_paid_now else 0.0,
-        balance_amount=0.0 if is_paid_now else total_bdt,
+        paid_amount=initial_paid,
+        balance_amount=initial_due,
+        subtotal_amount=subtotal,
+        discount_percent=discount_percent,
+        discount_approval_status=discount_status,
+        net_total_amount=total_bdt,
+        due_amount=initial_due,
+        referred_by_doctor_id=payload.referred_by_doctor_id,
+        referred_by_referral_doctor_id=payload.referred_by_referral_doctor_id,
         notes=(payload.notes or "").strip() or f"{bill_type_label} invoice issued via Accounts & Billing Desk",
     )
     db.add(inv)
@@ -575,6 +632,8 @@ async def create_sector_wise_invoice(
         action_title=f"Generated {bill_type_label} Invoice",
         details=f"Created Invoice #{inv_num} ({bill_type_label}) for {patient.first_name} {patient.last_name} — ৳{total_bdt:,.2f} ({inv.payment_status})",
     )
+    if initial_paid > 0:
+        await commission_service.accrue_commission_for_invoice(db, inv, tenant.clinic_id)
     await db.commit()
 
     full_stmt = (
@@ -902,6 +961,9 @@ async def settle_invoice_payment(
         if lr.status == "Pending Payment / Sample" or (new_due <= 0 and not lr.status):
             lr.status = "Sample Collection Pending"
 
+    paid_now = float(inv.paid_amount or 0.0)
+    if paid_now > 0:
+        await commission_service.accrue_commission_for_invoice(db, inv, tenant.clinic_id)
     await db.commit()
     fresh_inv = (await db.execute(stmt)).scalar_one()
     return map_invoice_response(fresh_inv, change_returned=change_returned)
@@ -1117,3 +1179,290 @@ async def render_printable_receipt_html(db: AsyncSession, invoice_id: str, tenan
   </div>
 </body>
 </html>"""
+
+
+async def _reload_invoice(db: AsyncSession, invoice_id: uuid.UUID) -> Invoice:
+    stmt = (
+        select(Invoice)
+        .where(Invoice.id == invoice_id)
+        .options(
+            selectinload(Invoice.patient),
+            selectinload(Invoice.doctor),
+            selectinload(Invoice.unit),
+            selectinload(Invoice.confirmed_by),
+            selectinload(Invoice.items),
+            selectinload(Invoice.payments),
+        )
+    )
+    return (await db.execute(stmt)).scalar_one()
+
+
+async def collect_due_payment(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    payload,
+    current_user: User,
+    tenant: TenantContext,
+):
+    """Collects a partial/due payment against an invoice and returns the updated invoice + receipt payload."""
+    inv = (
+        await db.execute(
+            select(Invoice).where(
+                Invoice.id == invoice_id,
+                Invoice.clinic_id == tenant.clinic_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    if inv.status in (InvoiceStatus.CANCELLED, InvoiceStatus.REFUNDED, InvoiceStatus.VOID):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cancelled/refunded invoices cannot collect payments.")
+
+    due = float(inv.due_amount if inv.due_amount is not None else inv.balance_amount)
+    amount = round(float(payload.amount), 2)
+    if amount <= 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Amount must be greater than 0.")
+    if amount > due:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Amount ৳{amount:.2f} exceeds due amount ৳{due:.2f}.",
+        )
+
+    method = (payload.payment_method or "CASH").strip().upper()
+    tx_ref = (payload.transaction_ref or "").strip() or f"TXN-{uuid.uuid4().hex[:8].upper()}"
+
+    inv.paid_amount = round(float(inv.paid_amount or 0.0) + amount, 2)
+    inv.paid_amount_bdt = inv.paid_amount
+    new_due = round(max(0.0, due - amount), 2)
+    inv.due_amount = new_due
+    inv.balance_amount = new_due
+    inv.due_amount_bdt = new_due
+    inv.net_total_amount = float(inv.net_total_amount or inv.total_amount)
+    if new_due <= 0:
+        inv.status = InvoiceStatus.PAID
+        inv.payment_status = "Paid"
+        inv.paid_at = datetime.now(timezone.utc)
+    else:
+        inv.status = InvoiceStatus.PARTIAL
+        inv.payment_status = "Partial"
+    inv.payment_method = method
+    inv.transaction_ref = tx_ref
+    inv.confirmed_by_receptionist_id = current_user.id
+
+    db.add(
+        PaymentTransaction(
+            clinic_id=tenant.clinic_id,
+            invoice_id=inv.id,
+            patient_id=inv.patient_id,
+            received_by_id=current_user.id,
+            transaction_reference=tx_ref,
+            payment_mode=resolve_payment_mode(method),
+            amount=amount,
+            payment_date=datetime.now(timezone.utc),
+            notes=(payload.notes or "").strip() or f"Due collection via {method}",
+        )
+    )
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.CREATE,
+        resource_type="Invoice",
+        resource_id=str(inv.id),
+        clinic_id=tenant.clinic_id,
+        user_id=current_user.id,
+        patient_id=inv.patient_id,
+        user=current_user,
+        action_title="Collected Due Payment",
+        details=f"Collected ৳{amount:,.2f} via {method} on Invoice #{inv.invoice_number}; remaining due ৳{new_due:,.2f}",
+    )
+    await commission_service.accrue_commission_for_invoice(db, inv, tenant.clinic_id)
+    await db.commit()
+
+    full = await _reload_invoice(db, inv.id)
+    inv_resp = map_invoice_response(full)
+    receipt = {
+        "invoice_number": full.invoice_number,
+        "amount_collected": amount,
+        "payment_method": method,
+        "transaction_ref": tx_ref,
+        "total_paid": float(full.paid_amount),
+        "remaining_due": new_due,
+        "patient_name": inv_resp.patient_name,
+        "patient_mrn": inv_resp.patient_mrn,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    return {"invoice": inv_resp, "receipt": receipt}
+
+
+async def approve_discount(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    payload,
+    current_user: User,
+    tenant: TenantContext,
+):
+    """Approves or rejects a pending discount by an admin."""
+    inv = (
+        await db.execute(
+            select(Invoice).where(
+                Invoice.id == invoice_id,
+                Invoice.clinic_id == tenant.clinic_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+
+    user_role = getattr(current_user, "system_role", None)
+    clinic_role = None
+    for m in getattr(current_user, "clinic_memberships", []) or []:
+        if getattr(m, "clinic_id", None) == tenant.clinic_id:
+            clinic_role = m.role
+            break
+    is_admin = user_role == SystemRole.SUPER_ADMIN or clinic_role == ClinicRole.CLINIC_ADMIN
+    if not is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only Clinic Admin or Super Admin can approve discounts.")
+
+    if payload.approve:
+        inv.discount_approval_status = DiscountApprovalStatus.APPROVED
+        inv.discount_approved_by = current_user.id
+        # Recompute status from payment state
+        due = float(inv.due_amount if inv.due_amount is not None else inv.balance_amount)
+        paid = float(inv.paid_amount or 0.0)
+        if due <= 0:
+            inv.status = InvoiceStatus.PAID
+        elif paid > 0:
+            inv.status = InvoiceStatus.PARTIAL
+        else:
+            inv.status = InvoiceStatus.UNPAID
+    else:
+        inv.discount_approval_status = DiscountApprovalStatus.REJECTED
+        inv.discount_approved_by = current_user.id
+        inv.status = InvoiceStatus.UNPAID
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.UPDATE,
+        resource_type="Invoice",
+        resource_id=str(inv.id),
+        clinic_id=tenant.clinic_id,
+        user_id=current_user.id,
+        patient_id=inv.patient_id,
+        user=current_user,
+        action_title="Discount Approval Decision",
+        details=f"Discount {inv.discount_percent}% {'approved' if payload.approve else 'rejected'} by {current_user.first_name} {current_user.last_name}",
+    )
+    await db.commit()
+    full = await _reload_invoice(db, inv.id)
+    return map_invoice_response(full)
+
+
+async def cancel_refund_invoice(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    payload,
+    current_user: User,
+    tenant: TenantContext,
+    ip_address: Optional[str] = None,
+):
+    """Cancels an invoice and optionally records a refund, writing an immutable log + audit entry."""
+    inv = (
+        await db.execute(
+            select(Invoice).where(
+                Invoice.id == invoice_id,
+                Invoice.clinic_id == tenant.clinic_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not inv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+    if inv.status in (InvoiceStatus.CANCELLED, InvoiceStatus.REFUNDED):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invoice is already cancelled/refunded.")
+
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="A cancellation reason is mandatory.")
+
+    paid = float(inv.paid_amount or 0.0)
+    refund_amount = float(payload.refund_amount) if payload.refund_amount is not None else 0.0
+    refund_method = (payload.refund_method or "").strip() or None
+    now = datetime.now(timezone.utc)
+
+    is_refund = refund_amount > 0 or paid > 0
+    inv.cancelled_by = current_user.id
+    inv.cancelled_at = now
+    inv.cancel_reason = reason
+    if is_refund:
+        inv.refund_amount = round(refund_amount, 2)
+        inv.refund_method = refund_method
+        inv.refunded_by = current_user.id
+        inv.refunded_at = now
+        inv.status = InvoiceStatus.REFUNDED
+    else:
+        inv.status = InvoiceStatus.CANCELLED
+    inv.payment_status = "Cancelled" if not is_refund else "Refunded"
+
+    actor_name = f"{current_user.first_name} {current_user.last_name}".strip()
+    db.add(
+        InvoiceCancellationLog(
+            clinic_id=tenant.clinic_id,
+            invoice_id=inv.id,
+            patient_id=inv.patient_id,
+            cancelled_by=current_user.id,
+            action="REFUNDED" if is_refund else "CANCELLED",
+            reason=reason,
+            refund_amount=round(refund_amount, 2),
+            refund_method=refund_method,
+            ip_address=ip_address,
+            actor_name=actor_name,
+        )
+    )
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.UPDATE,
+        resource_type="Invoice",
+        resource_id=str(inv.id),
+        clinic_id=tenant.clinic_id,
+        user_id=current_user.id,
+        patient_id=inv.patient_id,
+        user=current_user,
+        action_title="Invoice Cancelled / Refunded",
+        details=f"Invoice #{inv.invoice_number} {'refunded' if is_refund else 'cancelled'} by {actor_name}. Reason: {reason}. Refund: ৳{refund_amount:,.2f} via {refund_method or 'N/A'}",
+    )
+    await commission_service.cancel_commission_for_invoice(db, inv.id, tenant.clinic_id)
+    await db.commit()
+    full = await _reload_invoice(db, inv.id)
+    return map_invoice_response(full)
+
+
+async def list_cancellation_logs(db: AsyncSession, tenant: TenantContext) -> List[dict]:
+    stmt = (
+        select(InvoiceCancellationLog, Invoice, Patient)
+        .join(Invoice, InvoiceCancellationLog.invoice_id == Invoice.id, isouter=True)
+        .join(Patient, InvoiceCancellationLog.patient_id == Patient.id, isouter=True)
+        .where(InvoiceCancellationLog.clinic_id == tenant.clinic_id)
+        .order_by(InvoiceCancellationLog.created_at.desc())
+    )
+    res = await db.execute(stmt)
+    out = []
+    for log, inv, patient in res.all():
+        p_name = f"{patient.first_name} {patient.last_name}".strip() if patient else None
+        out.append(
+            {
+                "id": log.id,
+                "clinic_id": log.clinic_id,
+                "invoice_id": log.invoice_id,
+                "invoice_number": inv.invoice_number if inv else None,
+                "patient_id": log.patient_id,
+                "patient_name": p_name,
+                "cancelled_by": log.cancelled_by,
+                "actor_name": log.actor_name,
+                "action": log.action,
+                "reason": log.reason,
+                "refund_amount": float(log.refund_amount or 0.0),
+                "refund_method": log.refund_method,
+                "created_at": log.created_at,
+            }
+        )
+    return out

@@ -8,7 +8,7 @@ from app.api.v1.appointments import router as appointments_router, doctor_referr
 from app.api.v1.queue import router as queue_router
 from app.api.v1.emr import router as emr_router
 from app.api.v1.prescriptions import router as prescriptions_router
-from app.api.v1.billing import router as billing_router, invoices_router, reception_router
+from app.api.v1.billing import router as billing_router, invoices_router, reception_router, accounts_router
 from app.api.v1.analytics import router as analytics_router, admin_analytics_router
 from app.api.v1.settings import router as settings_router, get_public_website_settings, update_website_settings
 from app.schemas.settings import WebsiteSettingsResponse
@@ -28,6 +28,8 @@ from app.api.v1.lab_tests import (
     lab_orders_router,
 )
 from app.api.v1.payments import router as payments_router
+from app.api.v1.chatbot import public_router as public_chatbot_router
+from app.api.v1.commissions import router as commissions_router
 
 api_v1_router = APIRouter()
 
@@ -43,6 +45,7 @@ api_v1_router.include_router(prescriptions_router)
 api_v1_router.include_router(billing_router)
 api_v1_router.include_router(invoices_router)
 api_v1_router.include_router(reception_router)
+api_v1_router.include_router(accounts_router)
 api_v1_router.include_router(analytics_router)
 api_v1_router.include_router(admin_analytics_router)
 api_v1_router.include_router(settings_router)
@@ -61,6 +64,8 @@ api_v1_router.include_router(admin_lab_tests_router)
 api_v1_router.include_router(patient_reports_router)
 api_v1_router.include_router(lab_orders_router)
 api_v1_router.include_router(payments_router)
+api_v1_router.include_router(public_chatbot_router)
+api_v1_router.include_router(commissions_router)
 api_v1_router.add_api_route("/patient/me/lab-reports", list_lab_reports, methods=["GET"], tags=["Lab Reports"])
 api_v1_router.add_api_route("/admin/patients/{patient_id}/full-profile", get_patient_full_profile, methods=["GET"], tags=["Admin Patient Full Profile"])
 api_v1_router.add_api_route("/admin/doctors/{doctor_id}/full-profile", get_doctor_full_profile, methods=["GET"], tags=["Admin Doctor Full Profile"])

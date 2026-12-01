@@ -145,6 +145,7 @@ export interface Patient {
   allergies: string[];
   chronic_conditions: string[];
   notes?: string;
+  avatar_url?: string | null;
   lab_reports_count?: number;
   created_at: string;
 }

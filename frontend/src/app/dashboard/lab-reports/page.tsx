@@ -25,6 +25,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  ChevronDown,
 } from "lucide-react";
 
 interface LabReportItem {
@@ -53,6 +54,16 @@ interface PatientOption {
   email?: string;
 }
 
+interface LabTestOption {
+  id: string;
+  test_code: string;
+  test_name: string;
+  category: string;
+  sample_type?: string;
+  price_bdt?: number;
+  is_active?: boolean;
+}
+
 const CATEGORIES = [
   "All",
   "Hematology",
@@ -64,7 +75,7 @@ const CATEGORIES = [
   "Cardiology",
 ];
 
-const COMMON_TESTS = [
+const FALLBACK_COMMON_TESTS = [
   { name: "Complete Blood Count (CBC)", category: "Hematology" },
   { name: "Lipid Profile (Cholesterol, Triglycerides)", category: "Biochemistry" },
   { name: "HbA1c & Fasting Plasma Glucose", category: "Biochemistry" },
@@ -96,6 +107,8 @@ export default function LabReportsDashboardPage() {
   const [patientSearch, setPatientSearch] = useState("");
   const [testName, setTestName] = useState("");
   const [testCategory, setTestCategory] = useState("Hematology");
+  const [showTestDropdown, setShowTestDropdown] = useState(false);
+  const [testSearch, setTestSearch] = useState("");
   const [testDate, setTestDate] = useState(new Date().toISOString().split("T")[0]);
   const [remarks, setRemarks] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -135,6 +148,19 @@ export default function LabReportsDashboardPage() {
     staleTime: 30_000,
   });
 
+  // Query the diagnostic test catalog (lab_tests table) for the searchable combobox
+  const { data: labTests = [] } = useQuery<LabTestOption[]>({
+    queryKey: ["lab-tests-catalog"],
+    queryFn: async () => {
+      const res = await apiClient<any>("/public/lab-tests", { params: { limit: 500 } });
+      const list = Array.isArray(res)
+        ? res
+        : res?.data?.items || res?.data || res?.items || [];
+      return Array.isArray(list) ? list : [];
+    },
+    staleTime: 5 * 60_000,
+  });
+
   const normalizeMrnQuery = (raw: string) =>
     raw.replace(/^mrn\s*:\s*/i, "").trim().toLowerCase();
 
@@ -166,6 +192,40 @@ export default function LabReportsDashboardPage() {
       if (suffixMatches.length === 1) return suffixMatches[0];
     }
     return undefined;
+  };
+
+  // ---- Lab test combobox: filtering + selection ----
+  const normalizedTestSearch = testSearch.trim().toLowerCase();
+  const filteredLabTests = labTests.filter((t) => {
+    if (!normalizedTestSearch) return true;
+    return (
+      (t.test_name || "").toLowerCase().includes(normalizedTestSearch) ||
+      (t.test_code || "").toLowerCase().includes(normalizedTestSearch) ||
+      (t.category || "").toLowerCase().includes(normalizedTestSearch)
+    );
+  });
+
+  const quickSelectTests = (labTests.length > 0 ? labTests : []).slice(0, 8);
+
+  const applyLabTestSelection = (t: LabTestOption) => {
+    setTestName(t.test_name);
+    if (t.category) setTestCategory(t.category);
+    setTestSearch("");
+    setShowTestDropdown(false);
+    setUploadError(null);
+  };
+
+  const applyQuickSelect = (name: string, category: string) => {
+    setTestName(name);
+    if (category) setTestCategory(category);
+    setUploadError(null);
+  };
+
+  const handleTestNameChange = (val: string) => {
+    setTestName(val);
+    setTestSearch(val);
+    setShowTestDropdown(true);
+    setUploadError(null);
   };
 
   const handlePatientSearchChange = (val: string) => {
@@ -229,6 +289,8 @@ export default function LabReportsDashboardPage() {
     setPatientSearch("");
     setTestName("");
     setTestCategory("Hematology");
+    setShowTestDropdown(false);
+    setTestSearch("");
     setTestDate(new Date().toISOString().split("T")[0]);
     setRemarks("");
     setSelectedFile(null);
@@ -726,34 +788,82 @@ export default function LabReportsDashboardPage() {
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Common Tests Quick-Select</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {COMMON_TESTS.map((t) => (
-                    <button
-                      key={t.name}
-                      type="button"
-                      onClick={() => {
-                        setTestName(t.name);
-                        setTestCategory(t.category);
-                      }}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-slate-200 transition"
-                    >
-                      {t.name.split(" ")[0]} ({t.category.split(" ")[0]})
-                    </button>
-                  ))}
+                  {quickSelectTests.length > 0
+                    ? quickSelectTests.map((t) => (
+                        <button
+                          key={t.id || t.test_code}
+                          type="button"
+                          onClick={() => applyLabTestSelection(t)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-slate-200 transition"
+                        >
+                          {t.test_name.split(" ")[0]} ({t.category.split(" ")[0]})
+                        </button>
+                      ))
+                    : FALLBACK_COMMON_TESTS.map((t) => (
+                        <button
+                          key={t.name}
+                          type="button"
+                          onClick={() => applyQuickSelect(t.name, t.category)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-slate-100 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200 border border-slate-200 transition"
+                        >
+                          {t.name.split(" ")[0]} ({t.category.split(" ")[0]})
+                        </button>
+                      ))}
                 </div>
               </div>
 
               {/* Test Name & Category */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="relative">
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Investigation / Test Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={testName}
-                    onChange={(e) => setTestName(e.target.value)}
-                    placeholder="e.g. Complete Blood Count (CBC)"
-                    className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      value={testName}
+                      onChange={(e) => handleTestNameChange(e.target.value)}
+                      onFocus={() => setShowTestDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowTestDropdown(false), 150)}
+                      placeholder="Search or type test name (e.g. CBC, LAB-01)..."
+                      autoComplete="off"
+                      className="w-full p-2.5 pr-8 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowTestDropdown((s) => !s)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      tabIndex={-1}
+                      aria-label="Toggle test dropdown"
+                    >
+                      <ChevronDown className={`w-4 h-4 transition-transform ${showTestDropdown ? "rotate-180" : ""}`} />
+                    </button>
+                  </div>
+                  {showTestDropdown && (
+                    <div className="absolute z-30 mt-1 w-full max-h-60 overflow-y-auto bg-white border border-slate-200 rounded-xl shadow-lg">
+                      {filteredLabTests.length > 0 ? (
+                        filteredLabTests.map((t) => (
+                          <button
+                            key={t.id || t.test_code}
+                            type="button"
+                            onClick={() => applyLabTestSelection(t)}
+                            className="w-full text-left px-3 py-2 text-xs hover:bg-emerald-50 transition border-b border-slate-100 last:border-0"
+                          >
+                            <span className="font-medium text-slate-900">{t.test_name}</span>
+                            <span className="text-slate-500">
+                              {" "}({t.test_code}
+                              {t.category ? ` • ${t.category}` : ""})
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <div className="px-3 py-2 text-xs text-slate-400">
+                          {testName.trim()
+                            ? `No catalog match — "${testName.trim()}" will be used as a custom test.`
+                            : "No diagnostic tests available. Type a custom test name."}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Diagnostic Category *</label>

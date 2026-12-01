@@ -29,6 +29,80 @@
 
 ---
 
+## Architecture & Guardrails (Do Not Break)
+
+> This section is the single source of truth for AI agents and developers. Read it before editing. Do not violate these guardrails.
+
+### Stack & Workflow
+- **Backend:** FastAPI (async SQLAlchemy 2.0 + Alembic + Pydantic v2).
+- **Database:** PostgreSQL 16 (Redis 7 for caching/queues).
+- **Frontend:** Next.js 14 (App Router, TypeScript, Tailwind).
+- **Orchestration:** Docker Compose v2.
+  - Dev: `docker compose up -d` (hot reload) or `docker compose up -d --build` after dependency/Dockerfile changes.
+  - Prod: `docker compose -f docker-compose.prod.yml up -d --build`.
+
+### Database & Migrations
+- All schema changes go through **Alembic** (`backend/migrations/`). Never edit tables by hand; generate and commit migrations.
+- PostgreSQL data persists via Docker **named volumes** (`pgdata_dev`, `backend_uploads_prod`).
+- Circular foreign keys use `use_alter=True` so Postgres can create constraints after tables exist.
+- Optional unique columns (e.g. `User.phone`) must normalize empty/whitespace to **`NULL`** (Postgres treats multiple `NULL`s as distinct, avoiding false unique collisions).
+
+### Validation Rules
+- **Phone numbers** must be exactly **11 digits starting with `01`** (`^01\d{9}$`) when provided; blank is normalized to `NULL`. Applies to both backend Pydantic schemas and frontend inline validation.
+- Staff/doctor enrollment enforces `first_name`/`last_name` ≥ 2 chars, `EmailStr` email, `temporary_password` ≥ 8 chars, and (for `DOCTOR`) `consultation_fee` / `follow_up_fee` > 0.
+
+### Patient Registration & Portal Credentials (`POST /api/v1/patients`)
+- **First / Last Name:** required, ≥ 2 non-whitespace characters, cannot be purely numeric.
+- **Date of Birth:** required and must not be in the future (`<= today`).
+- **Phone Number:** required, exactly 11 digits starting with `01` (`^01\d{9}$`, e.g. `01712345678`); the form placeholder is `017XXXXXXXX` (empty initial value).
+- **Email Address:** optional, but **required when a `temporary_password` is supplied** (so the patient can log in); when present it must be valid email syntax (`^[^\s@]+@[^\s@]+\.[^\s@]+$`). Empty email is normalized to `NULL` (never `""`) so unique indexes never collide.
+- **Temporary Password:** optional; if provided it must be ≥ 8 characters. When an email + password are supplied the backend bcrypt-hashes the password and provisions/links a `User` with `system_role="PATIENT"`. If the password is blank but an email is given, a secure random fallback password is generated so registration never fails.
+- **Conflicts:** duplicate phone/email within the clinic tenant returns a clean `409 Conflict`; schema validation failures return `422`. Both are rendered inline in the form banner (no silent failures).
+- Validation is enforced on **both** the client (`frontend/src/app/dashboard/patients/new/page.tsx`) and server (`backend/app/schemas/patient.py` + `backend/app/api/v1/patients.py`).
+
+### Doctor Commission & Referral (PC) Tracking — Step 2
+- **Models** (`app/models/commission.py`, `app/models/doctor.py`, `app/models/billing.py`): `DoctorProfile` gains `lab_commission_percent` / `consultation_commission_percent`; new `ReferralDoctor` (external PC: name, degree, phone, clinic/hospital, default lab %); new `DoctorCommissionLedger` (`doctor_id`/`referral_doctor_id`, `invoice_id`, `patient_id`, `service_type` LAB_TEST/CONSULTATION/PROCEDURE, `gross_amount`, `net_bill_amount`, `commission_percent`, `commission_amount`, `status` ACCRUED/PAID/CANCELLED, `settled_at`, `settled_by`). `Invoice` gains `referred_by_doctor_id` / `referred_by_referral_doctor_id`. Migration: `d4e5f6a7b8c9_add_doctor_commission_referral.py`.
+- **Calculation rule (explicit):** commission accrues **proportionally as payments are collected** — `commission_amount = net_bill_amount * percent / 100`, where `net_bill_amount = net_total * (paid / net_total)`. Accrual runs on invoice creation (if paid), `collect-due`, and `confirm-payment`. On cancel/refund the invoice's ledger entries are auto-set to `CANCELLED` (`commission_service.cancel_commission_for_invoice`).
+- **API** (`app/api/v1/commissions.py`): `GET /api/v1/commissions/summary` (period today|month|custom + date_from/date_to + doctor filter) returns totals + per-doctor rows; `POST /api/v1/commissions/settle` marks accrued → PAID and returns a payout voucher; `GET/POST /api/v1/commissions/referral-doctors`; `GET /api/v1/commissions/ledger`.
+ - **Frontend:** `/dashboard/accounts` shows a **Doctor Commission & PC** panel (period filters, KPI cards, per-doctor table with Settle + printable statement). Commission rates are editable in the doctor edit modal on `/dashboard/admin/staff`.
+
+### Daily Cash Closing & Shift Handover (Cash Drawer Reconciliation) — Step 3
+- **Model** (`backend/app/models/billing.py`): new immutable `cash_shift_closings` table (`staff_user_id`, `shift_name` MORNING/EVENING/NIGHT/FULL_DAY, `shift_start_at`/`shift_end_at`, `opening_cash_float`, system `expected_cash/bkash/card/bank` amounts, `total_refunds_deducted`, `declared_cash/bkash/card`, `variance_amount`, `status` SUBMITTED/VERIFIED/DISCREPANCY_FLAGGED, `verified_by`/`verified_at`). Migration: `e5f6a7b8c9d0_add_cash_shift_closing.py`.
+- **Service** (`backend/app/services/shift_service.py`): `build_shift_preview` aggregates `PaymentTransaction` (by `received_by_id`/`payment_date`, scoped to staff or whole clinic for admins) into Cash/bKash/Card/Bank buckets and deducts cash refunds from `InvoiceCancellationLog`-backed `refund_amount`; `close_shift` saves the reconciliation + returns a printable handover summary (auto-flags `DISCREPANCY_FLAGGED` when |variance| ≥ ৳1); `list_closings` + `verify_closing` (admin sign-off).
+- **API** (`backend/app/api/v1/billing.py`, `accounts_router` prefix `/accounts`): `GET /accounts/shift-preview`, `POST /accounts/shift-close`, `GET /accounts/shift-closings`, `POST /accounts/shift-closings/{id}/verify` (last is CLINIC_ADMIN/SUPER_ADMIN only).
+- **Frontend:** `/dashboard/accounts` shows a **Shift Handover** panel (`frontend/src/components/billing/ShiftHandoverPanel.tsx`) — shift/date selector, system-calculated Cash/bKash/Card/Refunds/Net Expected cards, declared inputs with live Shortage(red)/Match(green) variance, "Submit Shift Closing & Print Summary", and a handover register with Verify button.
+
+### Commercial & Financial Module — Billing (Step 1)
+- **Invoice model** (`backend/app/models/billing.py`) extended with: `subtotal_amount`, `discount_percent`, `discount_amount`, `discount_approved_by` (FK `users.id`), `discount_approval_status` (`NONE`/`PENDING_ADMIN`/`APPROVED`/`REJECTED`), `net_total_amount`, `paid_amount`, `due_amount`, plus cancellation/refund fields (`cancelled_by`, `cancelled_at`, `cancel_reason`, `refund_amount`, `refund_method`, `refunded_by`, `refunded_at`). New `InvoiceStatus` values: `UNPAID`, `PARTIAL`, `PENDING_DISCOUNT_APPROVAL`, `CANCELLED` (existing values kept). New immutable `invoice_cancellation_logs` table. Migration: `c3d4e5f6a7b8_add_partial_due_discount_refund.py` (circular FKs use `use_alter`).
+- **Partial / due collection:** `POST /api/v1/billing/invoices/{invoice_id}/collect-due` body `{ amount, payment_method (CASH|BKASH|CARD|BANK), transaction_ref, notes }` validates `0 < amount <= due_amount`, records a `PaymentTransaction`, updates `paid_amount`/`due_amount`/status, and returns `{ invoice, receipt }`.
+- **Discount approval (10% receptionist cap):** creating an invoice with `discount_percent > 10` by a non-admin sets `discount_approval_status=PENDING_ADMIN` and status `PENDING_DISCOUNT_APPROVAL`. `POST /api/v1/billing/invoices/{invoice_id}/approve-discount` body `{ approve, notes }` (CLINIC_ADMIN / SUPER_ADMIN only) approves/rejects.
+- **Cancel / refund audit:** `POST /api/v1/billing/invoices/{invoice_id}/cancel-refund` requires `reason` (optional `refund_amount`, `refund_method`), sets status `CANCELLED`/`REFUNDED`, writes an immutable `InvoiceCancellationLog` + `AuditLog` entry (user, timestamp, IP, reason). `GET /api/v1/billing/cancellation-logs` lists them.
+- **Frontend:** `/dashboard/billing` has live Subtotal/Discount(%)/Net Payable/Initial Paid/Remaining Due calc with a "Requires Admin Approval" warning for >10%, a **Due** filter, a **Collect Due & Print Receipt** modal, a **Cancel / Refund** modal (mandatory reason), and a **Cancellation & Refund Log** tab.
+
+### Hospital Assistant Chatbot (Public Homepage)
+- **Endpoint:** `POST /api/v1/public/chatbot` (unauthenticated) accepts `{ "message": "..." }` and returns a structured answer `{ intent, text, doctors?, tests?, units?, clinic?, suggestions? }` grounded in **live PostgreSQL data**.
+- **Context endpoint:** `GET /api/v1/public/assistant-context` returns the full live context (clinic info, active bookable doctors + fees, active lab tests, hospital units, general services).
+- **Service:** `backend/app/services/chatbot_service.py` performs deterministic intent & keyword matching with English + Banglish/Bengali keywords (`doctor`, `cardiologist`, `fee`/`koto`, `test`/`cbc`/`lab`, `facility`/`bed`/`cabin`, `hotline`/`address`/`timing`). Data sources: `clinics`, `doctor_profiles` + `users`, `lab_tests`, `hospital_units`.
+- **Frontend widget:** `frontend/src/components/HospitalChatbotWidget.tsx` is mounted globally in the root layout (`frontend/src/app/layout.tsx`), so it appears on **all routes** (public pages, login, patient portal, and admin/staff dashboard) at `position: fixed; z-index: 9999`. It defaults to the bottom-right corner, is **freely draggable** by both the launcher button and the chat header (pointer events, clamped to the viewport, click-vs-drag threshold > 4px), persists its position in `localStorage` (with a reset button), and keeps chat history in `sessionStorage` across navigation. Uses the clinic's live `primary_color` theme, supports light/dark themes, quick-action chips, and rich doctor cards (with a "Book Appointment" deep link) and lab-test lists.
+
+### Patient Profile Photos (Avatars)
+- `patients.avatar_url` (nullable `String(1000)`) stores a relative `/uploads/avatars/<filename>` URL — **never raw Base64**.
+- `GET /api/v1/patients` and `GET /api/v1/patients/{id}` return `avatar_url` (falling back to the linked `User.avatar_url` when the patient column is null). Accepted on patient create/update.
+- Upload photos via `POST /api/v1/patients/avatar` (`multipart/form-data`, field `file`, PNG/JPG/WEBP) which writes to `/app/uploads/avatars/` as non-root `appuser` and returns `{ "avatar_url": "/uploads/avatars/<filename>" }`. The registration form uploads first, then attaches the returned URL.
+- The patients table and detail header render a 40x40 (list) / large (detail) circular avatar with an initials fallback.
+
+### File Uploads & Non-Root Security
+- Containers run as **non-root `appuser`** (uid 1001).
+- All uploaded images/logos are stored **on disk** under `backend/uploads/` (e.g. `backend/uploads/logos/<file>`) and served statically via `/uploads/...`.
+- **Never store raw Base64 in the database.** Persist a clean relative URL (`/uploads/logos/<filename>`) in PostgreSQL (`Clinic.logo_url`, `WebsiteSettings.logo_url`).
+- The dev compose mounts `./backend/uploads:/app/uploads` so uploads survive container restarts; prod uses the `backend_uploads_prod` volume.
+
+### AI Editing Scope Rule
+- Keep edits **strictly scoped** to the files explicitly requested.
+- Do **not** alter existing Docker, CORS, or Alembic configurations unless explicitly instructed.
+
+---
+
 ## 2. Prepaid Appointment Booking & Slot Governance Rules
 
 - **Upfront Payment or 1-Hour Cash Hold Required:** `POST /api/v1/appointments` confirms digital sandbox checkouts (`bKash`, `Nagad`, `SSLCommerz Online`, `Card / POS`) immediately as **`SCHEDULED`** with an atomically settled **`Paid`** invoice (`INV-...`). Choosing **`Cash`** creates a **`PENDING_PAYMENT`** hold (reserving the time slot for **1 hour**) alongside a **`Due`** Cash invoice (`payment_expires_at` = `+1h`).

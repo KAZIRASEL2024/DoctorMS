@@ -8,6 +8,7 @@ import { SidebarProvider } from "@/lib/sidebar-context";
 import { ProfilePreviewProvider } from "@/context/profile-preview-context";
 import { ThemeCustomizerProvider } from "@/context/ThemeCustomizerContext";
 import { ThemeCustomizer } from "@/components/layout/ThemeCustomizer";
+import HospitalChatbotWidget from "@/components/HospitalChatbotWidget";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -96,6 +97,7 @@ export default async function RootLayout({
                   <ProfilePreviewProvider>
                     {children}
                     <ThemeCustomizer />
+                    <HospitalChatbotWidget />
                   </ProfilePreviewProvider>
                 </SidebarProvider>
               </ThemeCustomizerProvider>

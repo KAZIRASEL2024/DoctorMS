@@ -5,11 +5,13 @@ from typing import List, Optional, Any, Dict
 from datetime import datetime, date
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, UploadFile, File, Form
 from sqlalchemy import select, or_, func, and_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, get_optional_current_user, require_roles, TenantContext, log_audit_event
+from app.core.security import hash_password
 from app.models.patient import Patient, Gender, BloodGroup
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole, AuditAction
 from app.models.appointment import Appointment
@@ -45,25 +47,85 @@ async def generate_mrn(db: AsyncSession, clinic_id: uuid.UUID) -> str:
     return f"{prefix}{total_count + 1:04d}"
 
 
+async def resolve_patient_avatar(db: AsyncSession, patient: Patient) -> Optional[str]:
+    """Returns patient.avatar_url, falling back to the linked user's avatar_url."""
+    if getattr(patient, "avatar_url", None):
+        return patient.avatar_url
+    if patient.user_id:
+        res = await db.execute(select(User.avatar_url).where(User.id == patient.user_id))
+        return res.scalar_one_or_none()
+    return None
+
+
 @router.post("", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
 async def register_patient(
     request: PatientCreate,
     tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
     db: AsyncSession = Depends(get_db)
 ):
-    """Registers a new patient and automatically generates a unique clinic-scoped MRN."""
+    """Registers a new patient and automatically generates a unique clinic-scoped MRN.
+
+    When an email (and optional temporary password) is supplied, a PATIENT portal
+    User account is provisioned/linked so the patient can log in immediately. Empty
+    optional strings are normalized to NULL to avoid unique-index collisions.
+    """
+    # Normalize optional strings to None (NULL) so unique indexes never collide on "".
+    email = request.email.strip() if request.email else None
+    phone = request.phone.strip()
+
+    # Enforce uniqueness within the clinic tenant to surface clean 409 conflicts.
+    dup_stmt = select(Patient.id).where(
+        Patient.clinic_id == tenant.clinic_id,
+        Patient.is_deleted == False,
+        or_(Patient.phone == phone, (email is not None and Patient.email == email))
+    ).limit(1)
+    if (await db.execute(dup_stmt)).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A patient with this phone number or email already exists in this clinic."
+        )
+
+    # Provision / link a portal User account when an email is provided.
+    user_id: Optional[uuid.UUID] = None
+    user_avatar: Optional[str] = None
+    if email:
+        user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+        if user is None:
+            # Without a password, generate a secure random fallback so the record is
+            # always created cleanly (the patient can reset it later).
+            import secrets
+            fallback_pw = request.temporary_password or secrets.token_urlsafe(12)
+            user = User(
+                email=email,
+                phone=phone,
+                hashed_password=hash_password(fallback_pw),
+                first_name=request.first_name.strip(),
+                last_name=request.last_name.strip(),
+                system_role=SystemRole.PATIENT,
+                is_active=True,
+                is_email_verified=False,
+            )
+            db.add(user)
+            await db.flush()
+        elif request.temporary_password:
+            # Existing user re-enrolled: rotate their password to the supplied value.
+            user.hashed_password = hash_password(request.temporary_password)
+        user_id = user.id
+        user_avatar = user.avatar_url
+
     mrn = await generate_mrn(db, tenant.clinic_id)
 
     patient = Patient(
         clinic_id=tenant.clinic_id,
+        user_id=user_id,
         mrn=mrn,
-        first_name=request.first_name,
-        last_name=request.last_name,
+        first_name=request.first_name.strip(),
+        last_name=request.last_name.strip(),
         date_of_birth=request.date_of_birth,
         gender=request.gender,
         blood_group=request.blood_group,
-        phone=request.phone,
-        email=request.email,
+        phone=phone,
+        email=email,
         address_line=request.address_line,
         city=request.city,
         emergency_contact_name=request.emergency_contact_name,
@@ -71,10 +133,18 @@ async def register_patient(
         emergency_contact_relation=request.emergency_contact_relation,
         allergies=request.allergies,
         chronic_conditions=request.chronic_conditions,
-        notes=request.notes
+        notes=request.notes,
+        avatar_url=request.avatar_url or user_avatar
     )
     db.add(patient)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A patient or user with this phone number or email already exists."
+        )
     await db.refresh(patient)
 
     await log_audit_event(
@@ -89,6 +159,40 @@ async def register_patient(
 
     setattr(patient, "lab_reports_count", 0)
     return patient
+
+
+@router.post("/avatar", status_code=status.HTTP_201_CREATED)
+async def upload_patient_avatar(
+    file: UploadFile = File(...),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
+):
+    """
+    Uploads a patient profile photo to /app/uploads/avatars (as the non-root appuser)
+    and returns a clean relative URL (/uploads/avatars/<filename>). Raw Base64 is never
+    stored; the caller persists the returned avatar_url on the patient record.
+    """
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded avatar file is empty")
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported avatar format. Please use PNG, JPG, or WEBP.",
+        )
+
+    backend_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    )
+    upload_dir = os.path.join(backend_root, "uploads", "avatars")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    filename = f"patient_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(upload_dir, filename), "wb") as handle:
+        handle.write(content)
+
+    return {"avatar_url": f"/uploads/avatars/{filename}"}
 
 
 @router.get("/me", response_model=PatientResponse)
@@ -141,6 +245,7 @@ async def list_patients(
             p_list = [tenant.patient]
         for p in p_list:
             setattr(p, "lab_reports_count", 0)
+            setattr(p, "avatar_url", await resolve_patient_avatar(db, p))
         return p_list
 
     query = select(Patient).where(
@@ -205,6 +310,7 @@ async def list_patients(
         counts_map = dict(counts_res.all())
         for p in patients_list:
             setattr(p, "lab_reports_count", counts_map.get(p.id, 0))
+            setattr(p, "avatar_url", await resolve_patient_avatar(db, p))
 
     return patients_list
 
@@ -229,6 +335,7 @@ async def get_patient(
 
     cnt_res = await db.execute(select(func.count(LabReport.id)).where(LabReport.patient_id == patient.id))
     setattr(patient, "lab_reports_count", cnt_res.scalar() or 0)
+    setattr(patient, "avatar_url", await resolve_patient_avatar(db, patient))
 
     await log_audit_event(
         db=db,
@@ -438,6 +545,7 @@ async def get_patient_clinical_summary(
             "blood_group": patient.blood_group,
             "phone": patient.phone,
             "email": patient.email,
+            "avatar_url": getattr(patient, "avatar_url", None),
             "address_line": patient.address_line,
             "city": patient.city,
             "allergies": patient.allergies or [],
@@ -1197,6 +1305,8 @@ async def get_patient_full_profile(
     total_paid_bdt = sum(float(i.paid_amount_bdt if i.paid_amount_bdt is not None else 0.0) for i in invoices)
     total_due_bdt = sum(float(i.due_amount_bdt if i.due_amount_bdt is not None else 0.0) for i in invoices)
 
+    resolved_avatar = await resolve_patient_avatar(db, patient)
+
     return {
         "id": str(patient.id),
         "user_id": str(patient.user_id) if patient.user_id else None,
@@ -1206,6 +1316,7 @@ async def get_patient_full_profile(
         "full_name": f"{patient.first_name} {patient.last_name}",
         "phone": patient.phone,
         "email": patient.email,
+        "avatar_url": resolved_avatar,
         "date_of_birth": str(patient.date_of_birth) if patient.date_of_birth else None,
         "age": calculate_age(patient.date_of_birth),
         "gender": patient.gender.value if hasattr(patient.gender, "value") else str(patient.gender),

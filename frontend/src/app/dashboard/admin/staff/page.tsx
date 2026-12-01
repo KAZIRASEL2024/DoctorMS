@@ -3,7 +3,7 @@
 import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
-import { formatDoctorName } from "@/lib/utils";
+import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
 import { BackButton } from "@/components/ui/back-button";
 import { DoctorLeaveApprovalCard } from "@/components/admin/doctor-leave-approval-card";
 import { CredentialsModal, UserCredentialsTarget } from "@/components/admin/credentials-modal";
@@ -29,12 +29,68 @@ import {
   KeyRound,
 } from "lucide-react";
 
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="mt-1 text-xs font-medium text-red-600">{message}</p>;
+}
+
+const ROLE_DEFAULT_AVATAR: Record<string, string> = {
+  DOCTOR: "/avatars/doctor-male-1.svg",
+  NURSE: "/avatars/nurse-female-1.svg",
+};
+
+function StaffAvatar({
+  src,
+  name,
+  role,
+  size = 40,
+}: {
+  src?: string | null;
+  name: string;
+  role?: string;
+  size?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const resolved = src ? resolveImageUrl(src) : "";
+  const fallback = ROLE_DEFAULT_AVATAR[(role || "").toUpperCase()] || "/avatars/doctor-male-1.svg";
+  const initials = name
+    .replace(/^Nurse\s+/i, "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase())
+    .join("");
+
+  return (
+    <div
+      className="relative shrink-0 rounded-full border border-slate-200 bg-slate-100 overflow-hidden flex items-center justify-center"
+      style={{ width: size, height: size }}
+    >
+      {resolved && !failed ? (
+        <img
+          src={resolved}
+          alt={`${name} avatar`}
+          width={size}
+          height={size}
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover rounded-full"
+        />
+      ) : (
+        <span className="text-xs font-bold text-slate-600 select-none">
+          {initials || <img src={fallback} alt="" className="w-full h-full object-cover rounded-full" onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} />}
+        </span>
+      )}
+    </div>
+  );
+}
+
 interface StaffItem {
   id: string;
   user_id: string;
   clinic_id: string;
   email: string;
   phone?: string | null;
+  avatar_url?: string | null;
   first_name: string;
   last_name: string;
   role: "DOCTOR" | "SUPER_ADMIN" | "CLINIC_ADMIN" | "RECEPTIONIST" | "NURSE";
@@ -52,6 +108,8 @@ interface StaffItem {
   visiting_hours?: string | null;
   consultation_fee?: number | null;
   follow_up_fee?: number | null;
+  lab_commission_percent?: number | null;
+  consultation_commission_percent?: number | null;
   is_available_for_booking?: boolean | null;
 }
 
@@ -82,11 +140,17 @@ export default function AdminStaffPage() {
   const [visitingDays, setVisitingDays] = useState("Sat - Thu");
   const [visitingHours, setVisitingHours] = useState("5:00 PM - 9:00 PM");
   const [isAvailable, setIsAvailable] = useState(true);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string>("");
 
   // Edit Doctor Fee Modal State
   const [editingStaff, setEditingStaff] = useState<StaffItem | null>(null);
   const [editConsultFee, setEditConsultFee] = useState<number>(1000);
   const [editFollowUpFee, setEditFollowUpFee] = useState<number>(500);
+  const [editLabCommission, setEditLabCommission] = useState<number>(0);
+  const [editConsultCommission, setEditConsultCommission] = useState<number>(0);
   const [editSpecialization, setEditSpecialization] = useState("");
   const [editQualifications, setEditQualifications] = useState("");
   const [editChamberLocation, setEditChamberLocation] = useState("");
@@ -94,6 +158,8 @@ export default function AdminStaffPage() {
   const [editVisitingHours, setEditVisitingHours] = useState("");
   const [editAvailability, setEditAvailability] = useState(true);
   const [editSuccessMsg, setEditSuccessMsg] = useState<string | null>(null);
+  const [editAvatarFile, setEditAvatarFile] = useState<File | null>(null);
+  const [editAvatarPreview, setEditAvatarPreview] = useState<string>("");
 
   // Credentials Modal State
   const [credTarget, setCredTarget] = useState<UserCredentialsTarget | null>(null);
@@ -138,10 +204,28 @@ export default function AdminStaffPage() {
       queryClient.invalidateQueries({ queryKey: ["doctors"] });
       queryClient.invalidateQueries({ queryKey: ["doctor-slots"] });
       setShowModal(false);
+      setErrors({});
+      setFormError(null);
       resetCreateForm();
     },
     onError: (err: any) => {
-      alert("Failed to add staff: " + (err.message || "Unknown error"));
+      const status = err?.status;
+      const data = err?.response?.data;
+      if (status === 422 && data?.detail) {
+        const fieldErrors: Record<string, string> = {};
+        const details = Array.isArray(data.detail) ? data.detail : [data.detail];
+        details.forEach((d: any) => {
+          const field = Array.isArray(d?.loc) ? String(d.loc[d.loc.length - 1]) : "";
+          const msg = d?.msg || "Invalid value";
+          if (field) fieldErrors[field] = msg;
+        });
+        if (Object.keys(fieldErrors).length > 0) setErrors(fieldErrors);
+        setFormError(err.message || "Please fix the highlighted fields.");
+      } else if (status === 409) {
+        setFormError(err.message || "This record already exists.");
+      } else {
+        setFormError(err.message || "Failed to add staff. Please try again.");
+      }
     },
   });
 
@@ -182,6 +266,72 @@ export default function AdminStaffPage() {
     setVisitingDays("Sat - Thu");
     setVisitingHours("5:00 PM - 9:00 PM");
     setIsAvailable(true);
+    setErrors({});
+    setFormError(null);
+    setAvatarFile(null);
+    setAvatarPreview("");
+  };
+
+  const uploadStaffAvatar = async (file: File): Promise<string> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res: any = await apiClient("/clinics/staff/avatar", {
+      method: "POST",
+      body: formData,
+    });
+    return res.avatar_url;
+  };
+
+  const clearError = (field: string) =>
+    setErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+
+  const validateCreateForm = (): Record<string, string> => {
+    const next: Record<string, string> = {};
+    const validateName = (value: string): string => {
+      const trimmed = value.trim();
+      if (!trimmed) return "This field is required";
+      if (trimmed.length < 2) return "Must be at least 2 characters";
+      if (/^\d+$/.test(trimmed)) return "Cannot be purely numeric";
+      return "";
+    };
+
+    const firstNameError = validateName(firstName);
+    if (firstNameError) next.first_name = firstNameError;
+    const lastNameError = validateName(lastName);
+    if (lastNameError) next.last_name = lastNameError;
+
+    if (phone.trim() && !/^01\d{9}$/.test(phone.trim())) {
+      next.phone = "Phone number must be exactly 11 digits and start with 01 (e.g., 01712345678)";
+    }
+
+    if (!email.trim()) {
+      next.email = "Work email is required";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      next.email = "Enter a valid email address";
+    }
+
+    if (!tempPassword) {
+      next.temporary_password = "Temporary password is required";
+    } else if (tempPassword.length < 8) {
+      next.temporary_password = "Password must be at least 8 characters";
+    }
+
+    if (role === "DOCTOR") {
+      if (!specialization.trim()) next.specialization = "Specialty category is required";
+      if (!qualifications.trim()) next.qualifications = "Degrees & qualifications are required";
+      if (!chamberLocation.trim()) next.chamber_location = "Chamber / room location is required";
+      if (!visitingDays.trim()) next.visiting_days = "Visiting days are required";
+      if (!visitingHours.trim()) next.visiting_hours = "Visiting hours are required";
+      if (!(consultationFee > 0)) next.consultation_fee = "Consultation fee must be greater than 0";
+      if (!(followUpFee > 0)) next.follow_up_fee = "Follow-up fee must be greater than 0";
+    }
+
+    return next;
   };
 
   const handleRoleChange = (newRole: string) => {
@@ -217,6 +367,11 @@ export default function AdminStaffPage() {
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+    const validationErrors = validateCreateForm();
+    setErrors(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
+
     const isDoc = role === "DOCTOR";
     const isNurse = role === "NURSE";
 
@@ -224,7 +379,7 @@ export default function AdminStaffPage() {
       first_name: firstName,
       last_name: lastName,
       email,
-      phone,
+      phone: phone.trim() ? phone.trim() : null,
       role,
       designation: designation || (isDoc ? "Consultant Physician" : (isNurse ? "Registered Home Care Nurse" : "Staff Officer")),
       department: isDoc ? (specialization || department) : (isNurse ? `Home Care (${chamberLocation || "Dhaka"})` : department),
@@ -248,6 +403,8 @@ export default function AdminStaffPage() {
     setEditingStaff(s);
     setEditConsultFee(s.consultation_fee ?? (isNurse ? 1500 : 1000));
     setEditFollowUpFee(s.follow_up_fee ?? 0);
+    setEditLabCommission(s.lab_commission_percent ?? 0);
+    setEditConsultCommission(s.consultation_commission_percent ?? 0);
     setEditSpecialization(s.specialization || s.specialty || s.department || (isNurse ? "Home Care Nursing" : "General Medicine"));
     setEditQualifications(s.degrees || s.qualifications || (isNurse ? "B.Sc in Nursing" : "MBBS, MD"));
     setEditChamberLocation(s.chamber_location || (isNurse ? "Dhanmondi, Dhaka" : "Room 101, Main Building"));
@@ -273,6 +430,8 @@ export default function AdminStaffPage() {
         visiting_days: editVisitingDays,
         visiting_hours: editVisitingHours,
         is_available_for_booking: editAvailability,
+        lab_commission_percent: Number(editLabCommission),
+        consultation_commission_percent: Number(editConsultCommission),
       },
     });
   };
@@ -431,28 +590,33 @@ export default function AdminStaffPage() {
                       <tr key={s.id} className="interactive-row transition-colors duration-150">
                         {/* Name & Contact */}
                         <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
-                          {isDoctor ? (
-                            <button
-                              onClick={() =>
-                                openDoctorProfile(s.doctor_id ?? s.user_id ?? `${s.first_name} ${s.last_name}`, {
-                                  name: displayName,
-                                  specialization: s.specialization || s.department || "General",
-                                  phone: s.phone || undefined,
-                                  email: s.email || undefined,
-                                  room_number: s.chamber_location || undefined,
-                                })
-                              }
-                              className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block"
-                              title="Click to view full Doctor Profile"
-                            >
-                              {displayName}
-                            </button>
-                          ) : (
-                            <div className="font-semibold text-slate-900">{displayName}</div>
-                          )}
-                          <div className="text-xs text-slate-600 flex items-center gap-2 mt-0.5">
-                            <span>{s.email}</span>
-                            {s.phone && <span>• {s.phone}</span>}
+                          <div className="flex items-center gap-3">
+                            <StaffAvatar src={s.avatar_url} name={displayName} role={s.role} />
+                            <div className="min-w-0">
+                              {isDoctor ? (
+                                <button
+                                  onClick={() =>
+                                    openDoctorProfile(s.doctor_id ?? s.user_id ?? `${s.first_name} ${s.last_name}`, {
+                                      name: displayName,
+                                      specialization: s.specialization || s.department || "General",
+                                      phone: s.phone || undefined,
+                                      email: s.email || undefined,
+                                      room_number: s.chamber_location || undefined,
+                                    })
+                                  }
+                                  className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block"
+                                  title="Click to view full Doctor Profile"
+                                >
+                                  {displayName}
+                                </button>
+                              ) : (
+                                <div className="font-semibold text-slate-900">{displayName}</div>
+                              )}
+                              <div className="text-xs text-slate-600 flex items-center gap-2 mt-0.5">
+                                <span className="truncate">{s.email}</span>
+                                {s.phone && <span>• {s.phone}</span>}
+                              </div>
+                            </div>
                           </div>
                         </td>
 
@@ -597,6 +761,12 @@ export default function AdminStaffPage() {
             </div>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4">
+              {formError && (
+                <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700">
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               {/* Name */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -605,10 +775,14 @@ export default function AdminStaffPage() {
                     type="text"
                     required
                     value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
+                    onChange={(e) => {
+                      setFirstName(e.target.value);
+                      clearError("first_name");
+                    }}
                     placeholder="e.g. Kazi"
                     className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <FieldError message={errors.first_name} />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Last Name *</label>
@@ -616,10 +790,14 @@ export default function AdminStaffPage() {
                     type="text"
                     required
                     value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
+                    onChange={(e) => {
+                      setLastName(e.target.value);
+                      clearError("last_name");
+                    }}
                     placeholder="e.g. Rasel"
                     className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <FieldError message={errors.last_name} />
                 </div>
               </div>
 
@@ -772,10 +950,12 @@ export default function AdminStaffPage() {
                       onChange={(e) => {
                         setSpecialization(e.target.value);
                         setDepartment(e.target.value);
+                        clearError("specialization");
                       }}
                       placeholder="e.g. Cardiology / Internal Medicine / Pediatrics"
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
                     />
+                    <FieldError message={errors.specialization} />
                   </div>
 
                   {/* Degrees & Qualifications */}
@@ -787,10 +967,14 @@ export default function AdminStaffPage() {
                       type="text"
                       required
                       value={qualifications}
-                      onChange={(e) => setQualifications(e.target.value)}
+                      onChange={(e) => {
+                        setQualifications(e.target.value);
+                        clearError("qualifications");
+                      }}
                       placeholder="e.g. MBBS, FCPS (Medicine), MD, MRCP (UK)"
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    <FieldError message={errors.qualifications} />
                   </div>
 
                   {/* Chamber Location */}
@@ -802,10 +986,14 @@ export default function AdminStaffPage() {
                       type="text"
                       required
                       value={chamberLocation}
-                      onChange={(e) => setChamberLocation(e.target.value)}
+                      onChange={(e) => {
+                        setChamberLocation(e.target.value);
+                        clearError("chamber_location");
+                      }}
                       placeholder="e.g. Room 302, 3rd Floor, Diagnostic Complex"
                       className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    <FieldError message={errors.chamber_location} />
                   </div>
 
                   {/* Visiting Days & Visiting Hours */}
@@ -818,10 +1006,14 @@ export default function AdminStaffPage() {
                         type="text"
                         required
                         value={visitingDays}
-                        onChange={(e) => setVisitingDays(e.target.value)}
+                        onChange={(e) => {
+                          setVisitingDays(e.target.value);
+                          clearError("visiting_days");
+                        }}
                         placeholder="e.g. Sat - Thu / Daily except Friday"
                         className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
+                      <FieldError message={errors.visiting_days} />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -831,10 +1023,14 @@ export default function AdminStaffPage() {
                         type="text"
                         required
                         value={visitingHours}
-                        onChange={(e) => setVisitingHours(e.target.value)}
+                        onChange={(e) => {
+                          setVisitingHours(e.target.value);
+                          clearError("visiting_hours");
+                        }}
                         placeholder="e.g. 5:00 PM - 9:00 PM"
                         className="w-full p-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
+                      <FieldError message={errors.visiting_hours} />
                     </div>
                   </div>
 
@@ -852,10 +1048,14 @@ export default function AdminStaffPage() {
                           step="50"
                           required
                           value={consultationFee}
-                          onChange={(e) => setConsultationFee(Number(e.target.value))}
+                          onChange={(e) => {
+                            setConsultationFee(Number(e.target.value));
+                            clearError("consultation_fee");
+                          }}
                           className="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                       </div>
+                      <FieldError message={errors.consultation_fee} />
                     </div>
 
                     <div>
@@ -870,10 +1070,14 @@ export default function AdminStaffPage() {
                           step="50"
                           required
                           value={followUpFee}
-                          onChange={(e) => setFollowUpFee(Number(e.target.value))}
+                          onChange={(e) => {
+                            setFollowUpFee(Number(e.target.value));
+                            clearError("follow_up_fee");
+                          }}
                           className="w-full pl-8 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                       </div>
+                      <FieldError message={errors.follow_up_fee} />
                     </div>
                   </div>
 
@@ -900,20 +1104,29 @@ export default function AdminStaffPage() {
                     type="email"
                     required
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      clearError("email");
+                    }}
                     placeholder="doctor@metrohealth.com"
                     className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <FieldError message={errors.email} />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Contact Phone</label>
                   <input
                     type="tel"
+                    inputMode="numeric"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+880 1..."
+                    onChange={(e) => {
+                      setPhone(e.target.value.replace(/\D/g, ""));
+                      clearError("phone");
+                    }}
+                    placeholder="017XXXXXXXX"
                     className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
+                  <FieldError message={errors.phone} />
                 </div>
               </div>
 
@@ -926,9 +1139,13 @@ export default function AdminStaffPage() {
                   type="password"
                   required
                   value={tempPassword}
-                  onChange={(e) => setTempPassword(e.target.value)}
+                  onChange={(e) => {
+                    setTempPassword(e.target.value);
+                    clearError("temporary_password");
+                  }}
                   className="w-full p-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
+                <FieldError message={errors.temporary_password} />
               </div>
 
               {/* Actions */}
@@ -1173,6 +1390,34 @@ export default function AdminStaffPage() {
                           className="w-full pl-8 pr-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                         />
                       </div>
+                    </div>
+                  </div>
+
+                  {/* Commission / Referral (PC) rates */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Lab Referral Commission (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={editLabCommission}
+                        onChange={(e) => setEditLabCommission(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">Consultation Commission (%)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        value={editConsultCommission}
+                        onChange={(e) => setEditConsultCommission(Number(e.target.value))}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
                     </div>
                   </div>
                 </>

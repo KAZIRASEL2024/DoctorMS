@@ -14,6 +14,8 @@ import {
 } from "@/components/billing/invoice-receipt-modal";
 import { useProfilePreview } from "@/context/profile-preview-context";
 import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
+import DoctorCommissionPanel from "@/components/billing/DoctorCommissionPanel";
+import ShiftHandoverPanel from "@/components/billing/ShiftHandoverPanel";
 import {
   Receipt,
   Search,
@@ -485,6 +487,12 @@ function AccountsDeskContent() {
             </button>
           )}
         </div>
+
+        {/* Doctor Commission & PC Panel */}
+        <DoctorCommissionPanel />
+
+        {/* Daily Cash Closing / Shift Handover */}
+        <ShiftHandoverPanel />
 
         {/* Status Tabs & Hospital Sector Filter Pills */}
         <div className="space-y-3 pt-2 border-t border-slate-100">

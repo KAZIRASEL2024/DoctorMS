@@ -84,6 +84,29 @@ export default function BillingPage() {
   const [showSectorGenerator, setShowSectorGenerator] = useState<boolean>(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Commercial module: due collection, cancel/refund, audit log
+  const [activeTab, setActiveTab] = useState<"INVOICES" | "CANCELLATION_LOG">("INVOICES");
+  const [selectedInvoiceForDue, setSelectedInvoiceForDue] = useState<BillingInvoiceDTO | null>(null);
+  const [dueAmountInput, setDueAmountInput] = useState<number>(0);
+  const [dueMethod, setDueMethod] = useState<string>("CASH");
+  const [dueRef, setDueRef] = useState<string>("");
+  const [dueNotes, setDueNotes] = useState<string>("");
+  const [collectingDue, setCollectingDue] = useState<boolean>(false);
+  const [dueError, setDueError] = useState<string | null>(null);
+  const [dueReceipt, setDueReceipt] = useState<any | null>(null);
+
+  const [selectedInvoiceForCancel, setSelectedInvoiceForCancel] = useState<BillingInvoiceDTO | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>("");
+  const [refundAmount, setRefundAmount] = useState<number>(0);
+  const [refundMethod, setRefundMethod] = useState<string>("CASH");
+  const [cancelling, setCancelling] = useState<boolean>(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+
+  const { data: cancellationLogs = [], refetch: refetchLogs } = useQuery<any[]>({
+    queryKey: ["cancellation-logs"],
+    queryFn: () => apiClient<any[]>("/billing/cancellation-logs"),
+  });
+
   const showToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
@@ -251,6 +274,81 @@ export default function BillingPage() {
     setAmountToPay(due > 0 ? due : total);
     setPaymentMethod("Cash");
     setPaymentNotes("");
+  };
+
+  const handleOpenCollectDue = (inv: BillingInvoiceDTO) => {
+    const total = Number(inv.amount_bdt || 0);
+    const paid = Number(inv.paid_amount_bdt || 0);
+    const due = Number(inv.due_amount_bdt !== undefined && inv.due_amount_bdt !== null ? inv.due_amount_bdt : Math.max(0, total - paid));
+    setSelectedInvoiceForDue(inv);
+    setDueAmountInput(due);
+    setDueMethod("CASH");
+    setDueRef("");
+    setDueNotes("");
+    setDueError(null);
+    setDueReceipt(null);
+  };
+
+  const handleCollectDue = async () => {
+    if (!selectedInvoiceForDue) return;
+    setCollectingDue(true);
+    setDueError(null);
+    try {
+      const data = await apiClient<any>(`/billing/invoices/${selectedInvoiceForDue.id}/collect-due`, {
+        method: "POST",
+        body: JSON.stringify({
+          amount: Number(dueAmountInput),
+          payment_method: dueMethod,
+          transaction_ref: dueRef || undefined,
+          notes: dueNotes || undefined,
+        }),
+      });
+      setDueReceipt(data?.receipt || data);
+      showToast("Due payment collected successfully");
+      refetchInvoices();
+      refetchLogs();
+    } catch (err: any) {
+      setDueError(err?.message || "Failed to collect due payment.");
+    } finally {
+      setCollectingDue(false);
+    }
+  };
+
+  const handleOpenCancelRefund = (inv: BillingInvoiceDTO) => {
+    setSelectedInvoiceForCancel(inv);
+    setCancelReason("");
+    const paid = Number(inv.paid_amount_bdt || 0);
+    setRefundAmount(paid);
+    setRefundMethod("CASH");
+    setCancelError(null);
+  };
+
+  const handleCancelRefund = async () => {
+    if (!selectedInvoiceForCancel) return;
+    if (cancelReason.trim().length < 3) {
+      setCancelError("A cancellation reason is mandatory (min 3 characters).");
+      return;
+    }
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      await apiClient(`/billing/invoices/${selectedInvoiceForCancel.id}/cancel-refund`, {
+        method: "POST",
+        body: JSON.stringify({
+          reason: cancelReason.trim(),
+          refund_amount: Number(refundAmount) || 0,
+          refund_method: refundMethod,
+        }),
+      });
+      showToast("Invoice cancelled / refunded and logged");
+      setSelectedInvoiceForCancel(null);
+      refetchInvoices();
+      refetchLogs();
+    } catch (err: any) {
+      setCancelError(err?.message || "Failed to cancel/refund invoice.");
+    } finally {
+      setCancelling(false);
+    }
   };
 
   return (
@@ -504,6 +602,74 @@ export default function BillingPage() {
 
       {/* SECTION B: Itemized Hospital Invoices Desk */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        {/* Tab Bar */}
+        <div className="px-5 pt-4">
+          <div className="inline-flex rounded-xl p-1 bg-slate-100 border border-slate-200 text-xs">
+            <button
+              onClick={() => setActiveTab("INVOICES")}
+              className={`px-3 py-1 rounded-lg font-semibold transition ${
+                activeTab === "INVOICES" ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Invoices
+            </button>
+            <button
+              onClick={() => setActiveTab("CANCELLATION_LOG")}
+              className={`px-3 py-1 rounded-lg font-semibold transition ${
+                activeTab === "CANCELLATION_LOG" ? "bg-white text-rose-700 shadow-xs" : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Cancellation & Refund Log
+            </button>
+          </div>
+        </div>
+
+        {activeTab === "CANCELLATION_LOG" ? (
+          <div className="p-5">
+            {cancellationLogs.length === 0 ? (
+              <div className="p-8 text-center">
+                <p className="text-sm font-semibold text-slate-800">No cancellations or refunds recorded</p>
+                <p className="text-xs text-slate-500 mt-1">Cancelled/refunded invoices will appear here with actor, timestamp, and reason.</p>
+              </div>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <table className="min-w-[800px] w-full text-left text-sm">
+                  <thead>
+                    <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <th className="py-3 px-4 whitespace-nowrap">Invoice #</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Patient</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Action</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Refund (৳)</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Method</th>
+                      <th className="py-3 px-4 whitespace-nowrap">By</th>
+                      <th className="py-3 px-4 whitespace-nowrap">When</th>
+                      <th className="py-3 px-4 whitespace-nowrap">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {cancellationLogs.map((log) => (
+                      <tr key={log.id} className="text-xs">
+                        <td className="py-3 px-4 font-mono font-bold text-emerald-700 whitespace-nowrap">{log.invoice_number || "N/A"}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">{log.patient_name || "N/A"}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <span className={`px-2 py-0.5 rounded-full font-bold border ${log.action === "REFUNDED" ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-rose-50 text-rose-700 border-rose-200"}`}>
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-mono whitespace-nowrap">৳{Number(log.refund_amount || 0).toLocaleString()}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">{log.refund_method || "—"}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">{log.actor_name || "N/A"}</td>
+                        <td className="py-3 px-4 whitespace-nowrap">{log.created_at ? new Date(log.created_at).toLocaleString() : ""}</td>
+                        <td className="py-3 px-4 max-w-[240px] truncate" title={log.reason}>{log.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+        <div>
         {/* Table Controls Row */}
         <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
@@ -764,6 +930,28 @@ export default function BillingPage() {
                               Collect Payment
                             </button>
                           )}
+
+                          {dueAmt > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCollectDue(inv)}
+                              className="btn-brand-secondary inline-flex items-center gap-1 px-2.5 py-1 text-amber-800 bg-amber-50 border border-amber-200 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer"
+                              title="Collect Due & Print Receipt"
+                            >
+                              <Banknote className="w-3.5 h-3.5" />
+                              <span>Collect Due</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCancelRefund(inv)}
+                            className="btn-brand-secondary inline-flex items-center gap-1 px-2.5 py-1 text-rose-700 bg-rose-50 border border-rose-200 rounded-lg text-xs font-semibold transition-all duration-150 cursor-pointer"
+                            title="Cancel / Refund Invoice"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                            <span>Cancel</span>
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -774,6 +962,212 @@ export default function BillingPage() {
           </div>
         )}
       </div>
+      )}
+      </div>
+
+      {/* MODAL: Collect Due & Print Receipt */}
+      {selectedInvoiceForDue && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl w-[94vw] max-w-lg max-h-[88vh] overflow-y-auto p-5 shadow-2xl border border-slate-200 space-y-4 my-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
+                  <Banknote className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Collect Due Payment</h3>
+                  <p className="text-xs text-slate-500">Invoice {selectedInvoiceForDue.invoice_number}</p>
+                </div>
+              </div>
+              <button onClick={() => setSelectedInvoiceForDue(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {dueError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{dueError}</div>
+            )}
+
+            {dueReceipt ? (
+              <div className="space-y-3">
+                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-center space-y-1">
+                  <div className="text-xs text-emerald-700 font-semibold uppercase">Payment Collected</div>
+                  <div className="text-2xl font-black text-emerald-800">৳{Number(dueReceipt.amount_collected || 0).toLocaleString()}</div>
+                  <div className="text-xs text-slate-600">
+                    Remaining Due: ৳{Number(dueReceipt.remaining_due || 0).toLocaleString()} • {dueReceipt.payment_method}
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">Ref: {dueReceipt.transaction_ref}</div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => {
+                      const inv = selectedInvoiceForDue;
+                      setSelectedInvoiceForDue(null);
+                      setSelectedInvoiceForBreakdown(inv);
+                      setReceiptModalMode("PRINT");
+                    }}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Printer className="w-3.5 h-3.5" /> Print Receipt
+                  </button>
+                  <button
+                    onClick={() => setSelectedInvoiceForDue(null)}
+                    className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl text-xs font-semibold hover:bg-slate-50"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Amount to Collect (৳)</label>
+                    <input
+                      type="number"
+                      value={dueAmountInput}
+                      onChange={(e) => setDueAmountInput(Number(e.target.value))}
+                      className="w-full p-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Payment Method</label>
+                    <select
+                      value={dueMethod}
+                      onChange={(e) => setDueMethod(e.target.value)}
+                      className="w-full p-2.5 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="CASH">Cash</option>
+                      <option value="BKASH">bKash</option>
+                      <option value="CARD">Card</option>
+                      <option value="BANK">Bank</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Transaction Ref (optional)</label>
+                  <input
+                    type="text"
+                    value={dueRef}
+                    onChange={(e) => setDueRef(e.target.value)}
+                    placeholder="e.g. BKASH-99281"
+                    className="w-full p-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Notes (optional)</label>
+                  <input
+                    type="text"
+                    value={dueNotes}
+                    onChange={(e) => setDueNotes(e.target.value)}
+                    className="w-full p-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoiceForDue(null)}
+                    className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-semibold hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCollectDue}
+                    disabled={collectingDue || Number(dueAmountInput) <= 0}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {collectingDue ? "Collecting..." : "Collect & Receipt"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Cancel / Refund Invoice */}
+      {selectedInvoiceForCancel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+          <div className="bg-white rounded-2xl w-[94vw] max-w-lg max-h-[88vh] overflow-y-auto p-5 shadow-2xl border border-slate-200 space-y-4 my-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Cancel / Refund Invoice</h3>
+                  <p className="text-xs text-slate-500">Invoice {selectedInvoiceForCancel.invoice_number}</p>
+                </div>
+              </div>
+              <button onClick={() => setSelectedInvoiceForCancel(null)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {cancelError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{cancelError}</div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Reason (mandatory)</label>
+                <textarea
+                  rows={2}
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="e.g. Patient cancelled, duplicate invoice, service not rendered..."
+                  className="w-full p-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-rose-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Refund Amount (৳)</label>
+                  <input
+                    type="number"
+                    value={refundAmount}
+                    onChange={(e) => setRefundAmount(Number(e.target.value))}
+                    className="w-full p-2.5 border border-slate-300 rounded-xl focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Refund Method</label>
+                  <select
+                    value={refundMethod}
+                    onChange={(e) => setRefundMethod(e.target.value)}
+                    className="w-full p-2.5 border border-slate-300 rounded-xl bg-white focus:ring-2 focus:ring-rose-500"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="BKASH">bKash</option>
+                    <option value="CARD">Card</option>
+                    <option value="BANK">Bank</option>
+                  </select>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                This action is permanent and recorded in the immutable Cancellation & Refund Log with your user ID, timestamp, and reason.
+              </p>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSelectedInvoiceForCancel(null)}
+                  className="px-4 py-2 border border-slate-200 text-slate-600 rounded-xl font-semibold hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelRefund}
+                  disabled={cancelling}
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {cancelling ? "Processing..." : refundAmount > 0 ? "Cancel & Refund" : "Cancel Invoice"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL 1: Confirm Doctor-Assigned Unit Bill */}
       {selectedUnitForConfirmation && (

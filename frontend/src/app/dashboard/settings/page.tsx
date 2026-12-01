@@ -234,7 +234,9 @@ export default function ClinicSettingsPage() {
 
     let activeLogo = logoUrl;
 
-    // If logo file or data URL is present, upload to server
+    // If a new file (or legacy data URL) is staged, upload it to the backend so it
+    // is stored on disk and referenced by a clean /uploads/logos/<file> URL.
+    // Raw Base64 is never persisted to the database.
     if (logoFile || (logoUrl && logoUrl.startsWith("data:"))) {
       try {
         const formData = new FormData();
@@ -254,9 +256,17 @@ export default function ClinicSettingsPage() {
         if (uploadRes.ok) {
           const lData = await uploadRes.json();
           activeLogo = lData.logo_url;
+          setLogoUrl(lData.logo_url);
+          setLogoFile(null);
+        } else {
+          // Upload failed: do not fall back to persisting a Base64 data URL.
+          activeLogo = "";
+          setErrorMessage("Logo upload failed. Please try again with a PNG, JPG, SVG, or WEBP file.");
         }
       } catch (err) {
         console.error("Logo upload exception note:", err);
+        activeLogo = "";
+        setErrorMessage("Logo upload failed due to a network error. Please try again.");
       }
     }
 

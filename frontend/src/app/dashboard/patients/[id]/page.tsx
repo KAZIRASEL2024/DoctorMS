@@ -47,6 +47,7 @@ interface PatientProfileData {
   full_name: string;
   phone: string;
   email?: string;
+  avatar_url?: string | null;
   date_of_birth?: string;
   age: string;
   gender: string;
@@ -230,9 +231,20 @@ export default function PatientDetailPage() {
         <div className="p-6 sm:p-8 space-y-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-100">
             <div className="flex items-center gap-5">
-              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-gradient-to-br from-emerald-600 to-teal-800 text-white p-1 shadow-md border-2 border-slate-100 flex items-center justify-center font-black text-3xl sm:text-4xl shrink-0">
-                {patient.first_name[0] || "P"}{patient.last_name[0] || ""}
-              </div>
+              {patient.avatar_url ? (
+                <img
+                  src={resolveImageUrl(patient.avatar_url)}
+                  alt={patient.full_name}
+                  className="w-24 h-24 sm:w-28 sm:h-28 rounded-full object-cover border-2 border-slate-100 shadow-md shrink-0 bg-slate-100"
+                  onError={(e) => {
+                    (e.currentTarget as HTMLImageElement).style.display = "none";
+                  }}
+                />
+              ) : (
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-gradient-to-br from-emerald-600 to-teal-800 text-white p-1 shadow-md border-2 border-slate-100 flex items-center justify-center font-black text-3xl sm:text-4xl shrink-0">
+                  {patient.first_name[0] || "P"}{patient.last_name[0] || ""}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2 flex-wrap">
