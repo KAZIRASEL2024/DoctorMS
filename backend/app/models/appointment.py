@@ -116,7 +116,12 @@ class Appointment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     referral_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     carried_forward_prescription_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("prescriptions.id", ondelete="SET NULL"),
+        ForeignKey(
+            "prescriptions.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_appointments_carried_forward_prescription_id",
+        ),
         nullable=True,
         index=True
     )

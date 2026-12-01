@@ -39,10 +39,11 @@ app = FastAPI(
     openapi_url="/openapi.json"
 )
 
-# CORS Middleware - explicit allowlist (local dev, FRONTEND_URL, and configured CORS_ORIGINS)
+# CORS Middleware - explicit allowlist plus private LAN regex in non-production
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.resolved_cors_origins,
+    allow_origin_regex=settings.resolved_cors_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     allow_headers=["*"],

@@ -29,7 +29,7 @@ def upgrade() -> None:
     with op.batch_alter_table('appointments', schema=None) as batch_op:
         if 'is_referral' not in existing_cols:
             batch_op.add_column(
-                sa.Column('is_referral', sa.Boolean(), server_default=sa.text('0'), nullable=False)
+                sa.Column('is_referral', sa.Boolean(), server_default=sa.false(), nullable=False)
             )
         if 'referred_by_doctor_id' not in existing_cols:
             batch_op.add_column(

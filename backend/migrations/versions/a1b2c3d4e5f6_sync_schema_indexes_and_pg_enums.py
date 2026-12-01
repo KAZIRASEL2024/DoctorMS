@@ -37,6 +37,7 @@ _PG_ENUM_VALUES = {
         "SUPER_ADMIN",
         "STAFF",
         "PATIENT",
+        "NURSE",
         "LAB_ASSISTANT",
         "ACCOUNTANT",
     ],
@@ -183,6 +184,25 @@ def upgrade() -> None:
                         unique=bool(idx.unique),
                     )
                     existing_indexes.add(idx.name)
+
+    # 4. Ensure deferred circular ForeignKeys (use_alter=True) exist on PostgreSQL upgrades
+    if dialect_name == "postgresql":
+        deferred_fk_specs = [
+            ("invoices", "fk_invoices_nurse_booking_id", "nurse_bookings", ["nurse_booking_id"], ["id"], "SET NULL"),
+            ("appointments", "fk_appointments_carried_forward_prescription_id", "prescriptions", ["carried_forward_prescription_id"], ["id"], "SET NULL"),
+        ]
+        for tbl_name, fk_name, ref_tbl, local_cols, remote_cols, ondelete in deferred_fk_specs:
+            if inspector.has_table(tbl_name) and inspector.has_table(ref_tbl):
+                existing_fks = {fk.get("name") for fk in inspector.get_foreign_keys(tbl_name)}
+                if fk_name not in existing_fks:
+                    op.create_foreign_key(
+                        fk_name,
+                        tbl_name,
+                        ref_tbl,
+                        local_cols,
+                        remote_cols,
+                        ondelete=ondelete,
+                    )
 
 
 def downgrade() -> None:

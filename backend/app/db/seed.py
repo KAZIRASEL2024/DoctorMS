@@ -257,11 +257,95 @@ async def sync_demo_lab_reports(db: AsyncSession, clinic_id: uuid.UUID):
     print(f"Seeded {len(reports)} diagnostic lab test reports with structured parameters.")
 
 
+async def sync_core_demo_accounts(db: AsyncSession, clinic_id: uuid.UUID):
+    """Idempotently ensures core demo staff & patient accounts exist even on pre-seeded databases."""
+    core_specs = [
+        {
+            "email": "admin@metrohealth.com",
+            "password": "AdminPass123!",
+            "first_name": "Sarah",
+            "last_name": "Connor",
+            "system_role": SystemRole.SUPER_ADMIN,
+            "clinic_role": ClinicRole.CLINIC_ADMIN,
+            "designation": "Operations Director",
+            "department": None,
+        },
+        {
+            "email": "dr.smith@metrohealth.com",
+            "password": "DoctorPass123!",
+            "first_name": "John",
+            "last_name": "Smith",
+            "system_role": SystemRole.STAFF,
+            "clinic_role": ClinicRole.DOCTOR,
+            "designation": "Senior Cardiologist",
+            "department": "Cardiology",
+        },
+        {
+            "email": "reception@metrohealth.com",
+            "password": "Reception123!",
+            "first_name": "Emily",
+            "last_name": "Blunt",
+            "system_role": SystemRole.STAFF,
+            "clinic_role": ClinicRole.RECEPTIONIST,
+            "designation": "Head Receptionist",
+            "department": "Front Desk",
+        },
+    ]
+
+    changed = False
+    for spec in core_specs:
+        user_obj = (
+            await db.execute(select(User).where(User.email == spec["email"]))
+        ).scalar_one_or_none()
+        if not user_obj:
+            user_obj = User(
+                email=spec["email"],
+                hashed_password=hash_password(spec["password"]),
+                first_name=spec["first_name"],
+                last_name=spec["last_name"],
+                system_role=spec["system_role"],
+                is_active=True,
+                is_email_verified=True,
+            )
+            db.add(user_obj)
+            await db.flush()
+            changed = True
+        elif not user_obj.is_active:
+            user_obj.is_active = True
+            changed = True
+
+        staff_obj = (
+            await db.execute(
+                select(ClinicStaff).where(
+                    ClinicStaff.clinic_id == clinic_id,
+                    ClinicStaff.user_id == user_obj.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not staff_obj:
+            db.add(
+                ClinicStaff(
+                    clinic_id=clinic_id,
+                    user_id=user_obj.id,
+                    role=spec["clinic_role"],
+                    designation=spec["designation"],
+                    department=spec["department"],
+                    is_active=True,
+                )
+            )
+            changed = True
+
+    if changed:
+        await db.commit()
+        print("Synchronized core demo staff accounts.")
+
+
 async def seed_demo_data(db: AsyncSession):
     """Seeds rich demo clinic data if not already present, and syncs doctor profiles."""
     existing_clinic = await db.execute(select(Clinic).where(Clinic.slug == "metro-health"))
     clinic_obj = existing_clinic.scalar_one_or_none()
     if clinic_obj:
+        await sync_core_demo_accounts(db, clinic_obj.id)
         await sync_doctor_profiles(db)
         await sync_hospital_units(db, clinic_obj.id)
         await sync_demo_lab_reports(db, clinic_obj.id)
@@ -346,7 +430,7 @@ async def seed_demo_data(db: AsyncSession):
     # Receptionist
     rec_user = User(
         email="reception@metrohealth.com",
-        hashed_password=hash_password("ReceptionPass123!"),
+        hashed_password=hash_password("Reception123!"),
         first_name="Emily",
         last_name="Blunt",
         system_role=SystemRole.STAFF,

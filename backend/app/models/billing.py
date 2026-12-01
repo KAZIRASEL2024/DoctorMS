@@ -100,7 +100,12 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
     nurse_booking_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("nurse_bookings.id", ondelete="SET NULL"),
+        ForeignKey(
+            "nurse_bookings.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_invoices_nurse_booking_id",
+        ),
         nullable=True,
         index=True
     )

@@ -2,7 +2,7 @@
 import json
 import os
 import socket
-from typing import Any, List
+from typing import Any, List, Optional
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
+        "http://192.168.100.118:3000",
     ]
 
     # SSLCommerz Payment Gateway
@@ -67,8 +68,13 @@ class Settings(BaseSettings):
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod
     def parse_cors_origins(cls, value: Any) -> list[str]:
+        default_origins = [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://192.168.100.118:3000",
+        ]
         if value is None or value == "":
-            return ["http://localhost:3000", "http://127.0.0.1:3000"]
+            return default_origins
         if isinstance(value, list):
             return [str(v).strip().rstrip("/") for v in value if str(v).strip()]
         if isinstance(value, str):
@@ -81,7 +87,7 @@ class Settings(BaseSettings):
                 except json.JSONDecodeError:
                     pass
             return [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
-        return ["http://localhost:3000", "http://127.0.0.1:3000"]
+        return default_origins
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
@@ -122,6 +128,20 @@ class Settings(BaseSettings):
                     origins.append(origin)
 
         return origins
+
+    @property
+    def resolved_cors_origin_regex(self) -> Optional[str]:
+        """Allows private RFC-1918 LAN and loopback origins in non-production environments."""
+        if (self.ENVIRONMENT or "development").strip().lower() == "production":
+            return None
+        return (
+            r"^https?://("
+            r"localhost|127\.0\.0\.1|"
+            r"192\.168\.\d{1,3}\.\d{1,3}|"
+            r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+            r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+            r")(:\d+)?$"
+        )
 
     @property
     def async_database_url(self) -> str:
