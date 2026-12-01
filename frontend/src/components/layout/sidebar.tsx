@@ -28,6 +28,7 @@ import {
   X,
   FlaskConical,
   Receipt,
+  Inbox,
 } from "lucide-react";
 
 interface NavItem {
@@ -100,6 +101,7 @@ export const Sidebar: React.FC = () => {
       { label: "Clinic Profile", href: "/dashboard/settings", icon: Building2 },
       { label: "Admin Profile", href: "/dashboard/admin/profile", icon: UserCog },
       { label: "Audit Logs", href: "/dashboard/admin/audit", icon: ShieldCheck },
+      { label: "Inquiries & Complaints", href: "/dashboard/admin/inquiries", icon: Inbox },
     ];
   } else if (currentRole === "DOCTOR") {
     navItems = [

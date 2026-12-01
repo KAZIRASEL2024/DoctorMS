@@ -30,6 +30,9 @@ from app.api.v1.lab_tests import (
 from app.api.v1.payments import router as payments_router
 from app.api.v1.chatbot import public_router as public_chatbot_router
 from app.api.v1.commissions import router as commissions_router
+from app.api.v1.departments import public_router as public_departments_router
+from app.api.v1.contact import public_router as public_contact_router, admin_router as admin_contact_router
+from app.api.v1.sample import public_router as public_sample_router, lab_router as lab_sample_router
 
 api_v1_router = APIRouter()
 
@@ -66,6 +69,11 @@ api_v1_router.include_router(lab_orders_router)
 api_v1_router.include_router(payments_router)
 api_v1_router.include_router(public_chatbot_router)
 api_v1_router.include_router(commissions_router)
+api_v1_router.include_router(public_departments_router)
+api_v1_router.include_router(public_contact_router)
+api_v1_router.include_router(admin_contact_router)
+api_v1_router.include_router(public_sample_router)
+api_v1_router.include_router(lab_sample_router)
 api_v1_router.add_api_route("/patient/me/lab-reports", list_lab_reports, methods=["GET"], tags=["Lab Reports"])
 api_v1_router.add_api_route("/admin/patients/{patient_id}/full-profile", get_patient_full_profile, methods=["GET"], tags=["Admin Patient Full Profile"])
 api_v1_router.add_api_route("/admin/doctors/{doctor_id}/full-profile", get_doctor_full_profile, methods=["GET"], tags=["Admin Doctor Full Profile"])

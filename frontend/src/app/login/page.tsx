@@ -8,7 +8,6 @@ import { useBranding } from "@/lib/branding-context";
 import { apiClient } from "@/lib/api-client";
 import { resolveImageUrl } from "@/lib/utils";
 import {
-  ArrowLeft,
   Mail,
   Lock,
   Eye,
@@ -392,19 +391,13 @@ function LoginFormContent() {
 
         {/* RIGHT FORM PANEL */}
         <div className="p-6 sm:p-8 md:p-10 flex flex-col justify-center bg-white relative overflow-y-auto">
-          {/* Back to Home link */}
-          <div className="mb-4">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Home</span>
-            </Link>
-          </div>
-
-          {/* Dynamic Hospital Branding */}
-          <div className="flex items-center gap-3 mb-5">
+          {/* Dynamic Hospital Branding (clickable home link) */}
+          <Link
+            href="/"
+            title="Go to Home"
+            aria-label="Go to Home"
+            className="flex items-center gap-3 mb-5 cursor-pointer group transition-opacity hover:opacity-90"
+          >
             {settings?.logo_url && !logoError ? (
               <img
                 src={resolveImageUrl(settings.logo_url)}
@@ -425,7 +418,7 @@ function LoginFormContent() {
                 {settings?.tagline || "Advanced Care & Hospital Management"}
               </p>
             </div>
-          </div>
+          </Link>
 
           {/* Redirect Notice if coming from appointment booking */}
           {redirectUrl && (

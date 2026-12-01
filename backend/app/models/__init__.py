@@ -29,6 +29,12 @@ from app.models.nurse import NurseProfile, NurseBooking, NurseBookingStatus, Nur
 from app.models.commission import (
     ReferralDoctor, DoctorCommissionLedger, CommissionServiceType, CommissionStatus
 )
+from app.models.contact import (
+    ContactInquiry, ContactCategory, ContactStatus
+)
+from app.models.sample import (
+    HomeSampleRequest, SampleRequestStatus
+)
 
 __all__ = [
     "NurseProfile",
@@ -85,4 +91,9 @@ __all__ = [
     "PaymentMode",
     "InvoiceItemType",
     "WebsiteSettings",
+    "ContactInquiry",
+    "ContactCategory",
+    "ContactStatus",
+    "HomeSampleRequest",
+    "SampleRequestStatus",
 ]

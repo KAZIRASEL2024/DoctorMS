@@ -3,19 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { DoctorDirectory } from "@/components/doctors/doctor-directory";
-import { BackButton } from "@/components/ui/back-button";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { useBranding } from "@/lib/branding-context";
 import { resolveImageUrl } from "@/lib/utils";
 import {
   Stethoscope,
-  PhoneCall,
-  Calendar,
   ShieldCheck,
-  ArrowRight,
   MapPin,
   Mail,
-  ChevronLeft,
 } from "lucide-react";
 
 export default function SpecialtiesPage() {
@@ -54,7 +49,7 @@ export default function SpecialtiesPage() {
       </div>
 
       {/* Public Navbar with Slide-Out Mobile Drawer */}
-      <PublicNavbar settings={settings} showBack={true} />
+      <PublicNavbar settings={settings} />
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-6 py-12 flex-1 w-full">

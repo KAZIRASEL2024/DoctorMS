@@ -102,55 +102,45 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
         </p>
       </div>
 
-      {/* Search Bar & Category Filter Pills */}
-      <div className="space-y-4 max-w-5xl mx-auto">
-        {/* Search Input */}
-        <div className="relative max-w-xl mx-auto">
-          <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by doctor name, specialty, degree, or chamber room..."
-            className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
-          />
-        </div>
+      {/* Search Bar & Specialty Dropdown */}
+      <div className="max-w-5xl mx-auto">
+        <div className="flex flex-col sm:flex-row gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1">
+            <Search className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search by doctor name, specialty, degree, or chamber room..."
+              className="w-full pl-11 pr-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm text-slate-900 placeholder:text-slate-400 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition"
+            />
+          </div>
 
-        {/* Category Filter Pills */}
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-          {categories.map((cat) => {
-            const count =
-              cat === "ALL"
-                ? rawDoctors.length
-                : rawDoctors.filter(
-                    (d) =>
-                      (d.specialty || d.category || d.specialization || "").toLowerCase() ===
-                      cat.toLowerCase()
-                  ).length;
-            const isSelected = selectedCategory.toLowerCase() === cat.toLowerCase();
-
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-2xs ${
-                  isSelected
-                    ? "bg-emerald-600 text-white shadow-md shadow-emerald-600/20 ring-2 ring-emerald-600/30"
-                    : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:text-slate-900"
-                }`}
-              >
-                <span>{cat === "ALL" ? "All Specialties" : cat}</span>
-                <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    isSelected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+          {/* Specialty / Department Dropdown */}
+          <div className="sm:w-72 shrink-0">
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="w-full px-4 py-3 bg-white border border-slate-200 rounded-2xl text-sm font-semibold text-slate-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 transition cursor-pointer"
+            >
+              {categories.map((cat) => {
+                const count =
+                  cat === "ALL"
+                    ? rawDoctors.length
+                    : rawDoctors.filter(
+                        (d) =>
+                          (d.specialty || d.category || d.specialization || "").toLowerCase() ===
+                          cat.toLowerCase()
+                      ).length;
+                return (
+                  <option key={cat} value={cat}>
+                    {cat === "ALL" ? `All Specialties (${count})` : `${cat} (${count})`}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
         </div>
       </div>
 

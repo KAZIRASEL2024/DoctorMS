@@ -21,7 +21,8 @@ from app.models.unit import HospitalUnit
 from app.schemas.doctor import (
     DoctorProfileCreate, DoctorProfileUpdate, DoctorProfileResponse, DoctorScheduleCreate,
     DoctorScheduleResponse, DoctorLeaveCreate, DoctorLeaveResponse, AvailableSlotsResponse,
-    DayScheduleItem, DoctorScheduleUpdateRequest, DoctorScheduleOverviewResponse, LeaveStatusUpdate
+    DayScheduleItem, DoctorScheduleUpdateRequest, DoctorScheduleOverviewResponse, LeaveStatusUpdate,
+    DoctorSelfProfileUpdate
 )
 from app.services.slot_engine import generate_doctor_slots
 
@@ -52,6 +53,116 @@ async def get_doctor_for_user(current_user: User, db: AsyncSession) -> DoctorPro
             detail="Doctor profile not found for the logged-in user"
         )
     return doc
+
+
+@router.put("/me", response_model=DoctorProfileResponse)
+async def update_my_doctor_profile(
+    request: DoctorSelfProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Self-service update of the logged-in doctor's identity and clinical credentials.
+
+    Enforces strict validation (name, BD phone ``^01\\d{9}$``, specialization,
+    license, qualifications, positive consultation fee) via the Pydantic schema,
+    returning a clean ``422`` when invalid and ``409`` on duplicate phone.
+    """
+    doctor = await get_doctor_for_user(current_user, db)
+    user = await db.get(User, current_user.id)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    data = request.model_dump(exclude_unset=True)
+
+    # Duplicate phone guard (409)
+    new_phone = data.get("phone")
+    if new_phone:
+        dup = await db.execute(select(User).where(User.phone == new_phone, User.id != user.id))
+        if dup.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A user with this phone number already exists",
+            )
+
+    # User identity fields
+    if "first_name" in data and data["first_name"] is not None:
+        user.first_name = data["first_name"]
+    if "last_name" in data and data["last_name"] is not None:
+        user.last_name = data["last_name"]
+    if "phone" in data and data["phone"] is not None:
+        user.phone = data["phone"]
+
+    # Avatar (data URI persisted to uploads, else stored as-is)
+    if "avatar_url" in data and data["avatar_url"] is not None:
+        avatar = data["avatar_url"]
+        if isinstance(avatar, str) and avatar.startswith("data:image/"):
+            upload_dir = os.path.join(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+                "uploads", "avatars",
+            )
+            os.makedirs(upload_dir, exist_ok=True)
+            header, base64_data = avatar.split(",", 1)
+            ext = ".jpg" if "jpeg" in header or "jpg" in header else ".png"
+            filename = f"user_{current_user.id}_{int(time.time())}{ext}"
+            with open(os.path.join(upload_dir, filename), "wb") as f:
+                f.write(base64.b64decode(base64_data))
+            avatar = f"/uploads/avatars/{filename}"
+        user.avatar_url = avatar
+        doctor.avatar_url = avatar
+
+    # Doctor clinical fields
+    if "specialization" in data and data["specialization"] is not None:
+        doctor.specialization = data["specialization"]
+        if doctor.staff:
+            doctor.staff.department = data["specialization"]
+    if "qualifications" in data and data["qualifications"] is not None:
+        doctor.qualifications = data["qualifications"]
+    if "license_number" in data and data["license_number"] is not None:
+        doctor.license_number = data["license_number"]
+    if "consultation_fee" in data and data["consultation_fee"] is not None:
+        doctor.consultation_fee = data["consultation_fee"]
+    if "bio" in data and data["bio"] is not None:
+        doctor.bio = data["bio"]
+    if "signature_image_url" in data and data["signature_image_url"] is not None:
+        doctor.signature_image_url = data["signature_image_url"]
+
+    await log_audit_event(
+        db=db,
+        action=AuditAction.UPDATE,
+        resource_type="DoctorProfile",
+        resource_id=str(doctor.id),
+        clinic_id=doctor.clinic_id,
+        user_id=current_user.id,
+        user=current_user,
+        action_title="Doctor Profile Updated",
+        details=f"{current_user.first_name} {current_user.last_name} updated physician profile & credentials",
+    )
+
+    await db.commit()
+    await db.refresh(doctor)
+    if doctor.staff and doctor.staff.user:
+        await db.refresh(doctor.staff.user)
+
+    return DoctorProfileResponse(
+        id=doctor.id,
+        user_id=doctor.user_id,
+        clinic_id=doctor.clinic_id,
+        first_name=doctor.staff.user.first_name if doctor.staff and doctor.staff.user else (user.first_name or ""),
+        last_name=doctor.staff.user.last_name if doctor.staff and doctor.staff.user else (user.last_name or ""),
+        avatar_url=doctor.avatar_url or (doctor.staff.user.avatar_url if doctor.staff and doctor.staff.user else None),
+        specialization=doctor.specialization,
+        specialty=doctor.specialization,
+        category=doctor.specialization,
+        license_number=doctor.license_number,
+        qualifications=doctor.qualifications,
+        degrees=doctor.qualifications,
+        chamber_location=doctor.chamber_location or "Room 101, Main Building",
+        visiting_days=doctor.visiting_days or "Sat - Thu",
+        visiting_hours=doctor.visiting_hours or "5:00 PM - 9:00 PM",
+        consultation_fee=float(doctor.consultation_fee),
+        follow_up_fee=float(doctor.follow_up_fee),
+        is_available_for_booking=doctor.is_available_for_booking,
+    )
 
 
 @router.post("/me/avatar")

@@ -8,6 +8,7 @@ import { Clinic, DoctorProfile, Appointment, HospitalUnit } from "@/types";
 import { formatDoctorName } from "@/lib/utils";
 import { DoctorLeaveApprovalCard } from "@/components/admin/doctor-leave-approval-card";
 import { AppointmentTrendsChart } from "@/components/admin/appointment-trends-chart";
+import HomeSampleCollectionsPanel from "@/components/lab/HomeSampleCollectionsPanel";
 import {
   Users,
   Calendar,
@@ -218,6 +219,9 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Home Sample Collection — incoming bookings for Admin */}
+      <HomeSampleCollectionsPanel />
 
       {/* STEP 1: Top 4 Linked KPI Statistic Cards (Clickable & Live from Database) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

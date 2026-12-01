@@ -26,6 +26,7 @@ import {
   ChevronRight,
   Sparkles,
   FlaskConical,
+  TestTube,
 } from "lucide-react";
 
 export default function HomePage() {
@@ -87,7 +88,7 @@ export default function HomePage() {
       <PublicNavbar settings={settings} />
 
       {/* Hero Section */}
-      <section className="relative overflow-hidden bg-gradient-to-b from-emerald-50/50 via-white to-white py-16 lg:py-24">
+      <section className="relative z-10 overflow-hidden bg-gradient-to-b from-emerald-50/50 via-white to-white py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
             {/* Left Content */}
@@ -125,20 +126,16 @@ export default function HomePage() {
                 </Link>
               </div>
 
-              {/* Value Props */}
-              <div className="grid grid-cols-3 gap-6 pt-6 border-t border-slate-100">
-                <div>
-                  <div className="text-2xl font-bold text-slate-900 tabular-nums">24/7</div>
-                  <div className="text-xs text-slate-600 font-semibold">Emergency Care</div>
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-emerald-600 tabular-nums">৳ BDT</div>
-                  <div className="text-xs text-slate-600 font-semibold">Transparent Pricing</div>
-                </div>
-                <div>
-                  <div className="text-2xl font-bold text-emerald-600">QR-Code</div>
-                  <div className="text-xs text-slate-600 font-semibold">Verified E-Prescriptions</div>
-                </div>
+              {/* Home Sample Collection CTA */}
+              <div className="pt-3">
+                <Link
+                  href="/sample-collection"
+                  className="inline-flex items-center gap-2 px-6 py-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold rounded-2xl text-sm border border-emerald-200 shadow-sm transition"
+                >
+                  <TestTube className="w-5 h-5" />
+                  <span>Book Home Sample Collection</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
               </div>
             </div>
 
