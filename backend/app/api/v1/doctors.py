@@ -12,6 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
+from app.api.v1.public import (
+    get_cached_doctors,
+    set_cached_doctors,
+    invalidate_doctors_cache,
+    invalidate_departments_cache,
+)
 from app.core.deps import get_current_tenant, get_current_user, get_optional_current_user, require_roles, TenantContext, log_audit_event
 from app.core.avatars import pick_default_avatar
 from app.models.doctor import DoctorProfile, DoctorSchedule, DoctorBreak, DoctorLeave, LeaveStatus
@@ -549,6 +555,10 @@ async def create_doctor_profile(
     await db.commit()
     await db.refresh(doctor)
 
+    # Evict public doctors & departments caches (catalog changed).
+    await invalidate_doctors_cache()
+    await invalidate_departments_cache()
+
     return DoctorProfileResponse(
         id=doctor.id,
         user_id=doctor.user_id,
@@ -577,6 +587,11 @@ async def list_doctors(
     Publicly lists doctors, their categories, chambers, visiting hours, and consultation fees.
     Accessible without authentication for public visitors and homepage directory.
     """
+    # 1. Serve from Redis cache when available (short TTL, public read-only data).
+    cached = await get_cached_doctors(specialization, category, str(clinic_id) if clinic_id else None)
+    if cached is not None:
+        return cached
+
     stmt = (
         select(DoctorProfile)
         .options(selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user))
@@ -674,6 +689,13 @@ async def list_doctors(
             )
         )
 
+    # Serialize Pydantic models to plain dicts before caching; never cache empty
+    # results so a cold startup cannot poison Redis with ``[]``.
+    serialized_results = [r.model_dump(mode="json") for r in results]
+    if serialized_results:
+        await set_cached_doctors(
+            specialization, category, str(clinic_id) if clinic_id else None, serialized_results
+        )
     return results
 
 
@@ -717,6 +739,10 @@ async def update_doctor_profile(
 
     await db.commit()
     await db.refresh(doctor)
+
+    # Evict public doctors & departments caches (catalog changed).
+    await invalidate_doctors_cache()
+    await invalidate_departments_cache()
 
     return DoctorProfileResponse(
         id=doctor.id,

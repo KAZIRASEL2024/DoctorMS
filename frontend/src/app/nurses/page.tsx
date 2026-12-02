@@ -886,7 +886,8 @@ function NurseDirectoryContent() {
           <div className="flex items-center gap-4">
             <Link href="/" className="hover:text-white transition">Home</Link>
             <Link href="/specialties" className="hover:text-white transition">Specialties</Link>
-            <Link href="/login" className="hover:text-white transition">Portal Access</Link>
+            {/* Temporary testing login link */}
+            <Link href="/login" className="hover:text-emerald-400 underline underline-offset-4 transition">Staff / Admin Sign In</Link>
           </div>
         </div>
       </footer>

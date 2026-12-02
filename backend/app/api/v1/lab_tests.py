@@ -11,6 +11,12 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.api.v1.public import (
+    get_cached_lab_tests,
+    set_cached_lab_tests,
+    invalidate_lab_tests_cache,
+    invalidate_departments_cache,
+)
 from app.models.user import User, SystemRole, ClinicRole, AuditAction
 from app.models.tenant import Clinic
 from app.models.patient import Patient
@@ -157,6 +163,11 @@ async def get_public_lab_tests(
     Public directory of hospital diagnostic tests & lab facilities.
     Filtered to active tests only.
     """
+    # 1. Serve from Redis cache when available (short TTL, public read-only data).
+    cached = await get_cached_lab_tests(search, category, limit)
+    if cached is not None:
+        return cached
+
     query = select(LabTest).where(LabTest.is_active == True)
 
     if category and category.strip() and category.strip().lower() != "all" and category.strip().lower() != "all tests":
@@ -177,7 +188,9 @@ async def get_public_lab_tests(
     query = query.order_by(LabTest.test_code.asc(), LabTest.test_name.asc()).limit(limit)
     res = await db.execute(query)
     tests = res.scalars().all()
-    return [serialize_lab_test(t) for t in tests]
+    payload = [serialize_lab_test(t) for t in tests]
+    await set_cached_lab_tests(search, category, limit, payload)
+    return payload
 
 
 # ==========================================
@@ -293,6 +306,10 @@ async def create_lab_test(
     await db.commit()
     await db.refresh(new_test)
 
+    # Evict public lab-tests & departments caches (catalog changed).
+    await invalidate_lab_tests_cache()
+    await invalidate_departments_cache()
+
     # Safe Audit Logging
     await log_audit_event(
         db=db,
@@ -368,6 +385,10 @@ async def update_lab_test(
     await db.commit()
     await db.refresh(test)
 
+    # Evict public lab-tests & departments caches (catalog changed).
+    await invalidate_lab_tests_cache()
+    await invalidate_departments_cache()
+
     # Safe Audit Logging
     await log_audit_event(
         db=db,
@@ -406,6 +427,10 @@ async def delete_lab_test(
     test_code = test.test_code
     await db.delete(test)
     await db.commit()
+
+    # Evict public lab-tests & departments caches (catalog changed).
+    await invalidate_lab_tests_cache()
+    await invalidate_departments_cache()
 
     # Safe Audit Logging
     await log_audit_event(

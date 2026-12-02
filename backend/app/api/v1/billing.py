@@ -1,12 +1,15 @@
 """Thin HTTP router for Hospital Billing, Invoicing, and Payment Collection."""
 import uuid
 from typing import List, Optional
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, require_roles, TenantContext
 from app.models.user import User, ClinicRole, SystemRole
+from app.models.patient import Patient
+from app.models.billing import Invoice
 from app.schemas.billing import (
     InvoiceResponse,
     ConfirmUnitBillRequest,
@@ -31,6 +34,16 @@ invoices_router = APIRouter(prefix="/invoices", tags=["Invoices API"])
 reception_router = APIRouter(prefix="/reception", tags=["Reception Desk API"])
 accounts_router = APIRouter(prefix="/accounts", tags=["Accounts & Shift Handover"])
 
+_BILLING_STAFF_ROLES = [
+    ClinicRole.CLINIC_ADMIN,
+    ClinicRole.ACCOUNTANT,
+    ClinicRole.RECEPTIONIST,
+    ClinicRole.DOCTOR,
+    SystemRole.ACCOUNTANT,
+    SystemRole.SUPER_ADMIN,
+]
+
+
 
 @router.get("/invoices", response_model=List[InvoiceResponse])
 @invoices_router.get("", response_model=List[InvoiceResponse])
@@ -39,10 +52,14 @@ async def list_invoices(
     status_filter: Optional[str] = Query(None, alias="status"),
     bill_type: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
-    tenant: TenantContext = Depends(get_current_tenant),
+    tenant: TenantContext = Depends(require_roles(_BILLING_STAFF_ROLES)),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists clinic billing invoices with search & filters (All, Due, Paid)."""
+    """Lists clinic billing invoices with search & filters (All, Due, Paid).
+
+    Restricted to billing staff (Super Admin, Clinic Admin, Accountant,
+    Receptionist, Doctor). Patients use ``GET /invoices/my`` for their own bills.
+    """
     return await billing_service.list_clinic_invoices(db, tenant, patient_id, status_filter, bill_type, search)
 
 
@@ -72,10 +89,51 @@ async def get_my_invoices_summary(
 @invoices_router.get("/{invoice_id}", response_model=InvoiceResponse)
 async def get_invoice(
     invoice_id: str,
-    tenant: TenantContext = Depends(get_current_tenant),
+    current_user: User = Depends(get_current_user),
+    tenant: TenantContext = Depends(
+        require_roles([
+            ClinicRole.CLINIC_ADMIN,
+            ClinicRole.ACCOUNTANT,
+            ClinicRole.RECEPTIONIST,
+            ClinicRole.DOCTOR,
+            SystemRole.ACCOUNTANT,
+            SystemRole.SUPER_ADMIN,
+            SystemRole.PATIENT,
+        ])
+    ),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieves full itemized invoice details and payment history."""
+    """Retrieves full itemized invoice details and payment history.
+
+    Staff may view any clinic invoice; patients may only view their own invoices.
+    """
+    try:
+        invoice_uuid = uuid.UUID(invoice_id)
+    except (ValueError, AttributeError):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found")
+
+    # Patients may only read their own invoices.
+    if current_user.system_role == SystemRole.PATIENT:
+        pat_res = await db.execute(select(Patient).where(Patient.user_id == current_user.id).limit(1))
+        patient = pat_res.scalar_one_or_none()
+        if not patient:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Patient record not found",
+            )
+        inv_res = await db.execute(
+            select(Invoice.id).where(
+                Invoice.id == invoice_uuid,
+                Invoice.patient_id == patient.id,
+                Invoice.clinic_id == tenant.clinic_id,
+            )
+        )
+        if not inv_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You can only view your own invoices",
+            )
+
     return await billing_service.get_invoice_detail(db, invoice_id, tenant)
 
 
@@ -183,14 +241,7 @@ async def print_invoice_html(
     return Response(content=html, media_type="text/html")
 
 
-_BILLING_STAFF_ROLES = [
-    ClinicRole.CLINIC_ADMIN,
-    ClinicRole.ACCOUNTANT,
-    ClinicRole.RECEPTIONIST,
-    ClinicRole.DOCTOR,
-    SystemRole.ACCOUNTANT,
-    SystemRole.SUPER_ADMIN,
-]
+
 
 
 @router.post("/invoices/{invoice_id}/collect-due")

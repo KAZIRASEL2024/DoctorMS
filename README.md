@@ -83,8 +83,30 @@
 - **Cancel / refund audit:** `POST /api/v1/billing/invoices/{invoice_id}/cancel-refund` requires `reason` (optional `refund_amount`, `refund_method`), sets status `CANCELLED`/`REFUNDED`, writes an immutable `InvoiceCancellationLog` + `AuditLog` entry (user, timestamp, IP, reason). `GET /api/v1/billing/cancellation-logs` lists them.
 - **Frontend:** `/dashboard/billing` has live Subtotal/Discount(%)/Net Payable/Initial Paid/Remaining Due calc with a "Requires Admin Approval" warning for >10%, a **Due** filter, a **Collect Due & Print Receipt** modal, a **Cancel / Refund** modal (mandatory reason), and a **Cancellation & Refund Log** tab.
 
+### Homepage Unified Search & Quick-Action Hub
+- **Standard Unified Container Grid & Top Navy Bar (`PublicNavbar` & `frontend/src/app/page.tsx`):** Enforces `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full` identically across the top deep-navy emergency bar (`bg-[#0A3161]`, `24/7 Emergency ICU Hotline` on the left, address & `info@mirhealth.com` on the right), the white `PublicNavbar` (**Mir Health** brand block on the left, `Home`, `About Us`, `Doctors`, `Departments`, `Lab Facilities`, `Nurse` centered, and a deep-navy `#0A3161` `Contact` button on the right), the hero Search & Quick-Action dock, the Facilities & Specialties Showcase, the Doctor Consultation Directory (`#specialties`), Lab Facilities (`#features`), and Footer.
+- **Footer Testing Sign-In Link:** The bottom bar of public footers (`frontend/src/app/page.tsx`, `specialties/page.tsx`, `lab-facilities/page.tsx`, `nurses/page.tsx`) includes a compact `Staff / Admin Sign In` link to `/login` (marked `{/* Temporary testing login link */}`).
+- **Bright Hero Slider with Two-Tier Bottom Dock (`frontend/src/app/page.tsx` & `frontend/src/components/home/UnifiedSearchGateway.tsx`):** The hero banner (`min-h-[480px] sm:h-[540px]`, `relative z-20`, strictly below `PublicNavbar`'s `z-[100]`) runs a 4-slide cross-fade medical background carousel (`opacity` transition every `5000ms` — starting with `/images/medical-team.jpg`, merging `settings.hero_image_url` if uploaded in clinic CMS settings, plus Diagnostic Lab, Specialist Consultation, and Patient Care scenes) with only a light bottom gradient (`bg-gradient-to-t from-slate-950/60 via-transparent to-transparent`), subtle upper-edge chevrons, and bottom pagination dots so the upper photography stays bright and unobstructed. Near the bottom (`sm:absolute sm:inset-x-0 sm:bottom-5`), a two-tier dock anchors:
+  1. **Top Tier (Compact Unified Search Bar):** `max-w-3xl mx-auto bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-white/80 p-1.5` with `"Search doctor, specialty, symptom, or lab test..."`, `-- Select Option --` (`All`, `Doctor`, `Department`, `Diagnostic / Lab Test`), `#0A3161` `Search` button, compact **Popular** quick-filter chips, symptom-to-department smart mapping, and live instant search dropdown.
+  2. **Bottom Tier (4 Evercare-Style Quick-Action Cards):** `mt-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5` of crisp white cards with uppercase `#0A3161` titles, subtitles, and right-aligned circular `#0A3161` icon badges (`w-11 h-11 rounded-full`) — **Book Appointment** (smooth-scrolls to `#specialties`), **Home Sample Collection** (`/sample-collection`), **Online Lab Report** (`/login` or `/patient/lab-reports` / `/dashboard/lab-reports` when signed in), and **Live Queue TV** (`/queue/display`).
+- **Action Search Button Behavior:** Submitting with `Doctor` or default (`""`/`All`) syncs the query & matched/symptom-mapped specialty into `DoctorDirectory` (`frontend/src/components/doctors/doctor-directory.tsx`, which also supports `?q=` / `?specialty=` on `/specialties`) and smoothly scrolls to `#specialties`; `Department` navigates to `/departments`; `Diagnostic / Lab Test` navigates to `/lab-facilities`.
+- **"Why Choose Mir Health" Introduction Section (`frontend/src/app/page.tsx`):** Centered editorial section (`bg-white py-14 sm:py-16 border-b border-slate-100`, `max-w-4xl mx-auto px-4 sm:px-6 text-center`) positioned directly below the hero slider and above `FacilitiesAndSpecialtiesShowcase`, featuring the `#0A3161` heading, multidisciplinary care overview, and a 4-item trust highlight bar (`130+ Senior Specialists`, `24+ Clinical Departments`, `24/7 Emergency & ICU`, `ISO-Standard Automated Lab`).
+
+### Homepage Facilities & Specialties Showcase
+- **Component & Placement:** `frontend/src/components/home/FacilitiesAndSpecialtiesShowcase.tsx` is rendered in `frontend/src/app/page.tsx` inside the unified `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full` container, directly between the **"Why Choose Mir Health"** clinical trust section and the **Specialized Care & Doctor Chambers** directory (`#specialties` / `#doctor-directory`).
+- **Comprehensive Healthcare & Diagnostic Facilities Grid:** 4-column responsive service cards (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) with hover lift, teal/blue medical icons, and `"Explore ->"` triggers:
+  1. **Specialist Doctors & OPD** (smooth-scrolls to `#doctor-directory` / `#specialties`)
+  2. **Advanced Pathology & Lab** (`/lab-facilities`)
+  3. **Home Sample Collection** (`/sample-collection`)
+  4. **Dedicated Nursing Care** (`/nurses`)
+  5. **24/7 Emergency & ICU** (`/departments/accident-emergency`)
+  6. **Health Checkup Packages** (`/lab-facilities`)
+  7. **Online Digital Reports** (`/login`)
+  8. **Clinical Departments Directory** (`/departments`)
+- **Centers of Excellence & Clinical Specialties Grid:** 12 core department cards (`Cardiology`, `Medicine`, `Gynaecology & Obstetrics`, `Orthopaedics`, `Pediatrics`, `Neurology`, `Gastroenterology`, `Dermatology`, `ENT`, `Urology`, `Diabetes & Endocrinology`, `Physical Medicine`) plus a full-width **"View All 24+ Departments"** card (`/departments`). Each card displays a dedicated medical icon, department name, live specialist doctor count (mapped from `/public/departments` with `/doctors` fallback), and links directly to `/departments/[slug]`.
+
 ### Home Sample Collection Booking
-- **Homepage CTA:** `frontend/src/app/page.tsx` shows a prominent **Book Home Sample Collection** button directly under the hero `Book Consultation Now` / `Portal Login` row, linking to `/sample-collection`. The `Mir Health` navbar title no longer truncates (tight `max-w` removed).
+- **Sample Collection Access:** Accessible directly from the homepage **Home Sample Collection** Quick-Service card and **Home Sample** quick-filter chip, linking to `/sample-collection`. The `Mir Health` navbar title and tagline fit cleanly without overlapping adjacent nav links.
 - **Model** (`backend/app/models/sample.py`): `home_sample_requests` (`request_code` unique e.g. `HSC-2026-0001`, `clinic_id`, `patient_name`, `mobile`, `address`, `city`, `branch`, `pickup_date`, `pickup_time`, `requested_tests`, `selected_tests` JSON `[{test_id,name,price}]`, `home_collection_fee`, `estimated_total`, `assigned_to`, `notes`, `status` PENDING/CONFIRMED/ASSIGNED/COLLECTED/COMPLETED/CANCELLED, `whatsapp_sent_at`, timestamps). Idempotent migrations: `a7b8c9d0e1f2_add_home_sample_requests.py` (enum via `DO $$ ... duplicate_object` + `create_type=False`) and `b8c9d0e1f2a3_add_home_sample_pricing.py` (adds pricing/assignment/whatsapp columns + `CONFIRMED`/`COMPLETED` enum values via `ALTER TYPE ... ADD VALUE IF NOT EXISTS`).
 - **API** (`backend/app/api/v1/sample.py`): `POST /api/v1/public/sample-collection` (no login; strict validation — name ≥2, mobile `^01\d{9}$`, non-empty address/city/branch/pickup_date/pickup_time, optional `selected_tests` list; server computes `home_collection_fee` (৳200) + `estimated_total` — returns `request_code` + total); `GET /api/v1/lab/sample-collections` (filter by `status`) + `PATCH /api/v1/lab/sample-collections/{id}` (update `status`, `assigned_to`, `selected_tests` prices, `notes`; auto-sets `whatsapp_sent_at` on CONFIRMED) for LAB_ASSISTANT/CLINIC_ADMIN/RECEPTIONIST/SUPER_ADMIN. Active tests come from the existing public `GET /api/v1/public/lab-tests` (`id`/`test_name`/`test_code`/`price_bdt`).
 - **Public page:** `frontend/src/app/sample-collection/page.tsx` — `PublicNavbar` + dark-teal hero (crisp white `h1`), Bangla/English notice, and a structured form with a **Multi-Select Lab Test / Sample Picker** (searchable checklist from `/public/lab-tests`, selected chips, optional custom test names) and a **live itemized Sample-Wise Price Breakdown** (per-test ৳ + Home Collection Charge ৳200 + Estimated Total BDT) before submit; confirmation card shows the `Request Reference ID` + pickup summary + estimated total + hotline.
@@ -102,7 +124,7 @@
 
 ### Public Departments Mega-Menu & Detail Pages
 - **Endpoint:** `GET /api/v1/public/departments` (unauthenticated, optional `?clinic_id=`) returns a unified, alphabetically sorted department catalog combining a comprehensive standard hospital catalog (Accident & Emergency, Anaesthesiology, Cardiology, Dental, Dermatology, Diabetes & Endocrinology, ENT, Gastroenterology, General Surgery, Gynaecology & Obstetrics, Hematology, ICU & Critical Care, Medicine, Nephrology, Neurology, Oncology, Ophthalmology, Orthopaedics, Pediatrics, Physical Medicine, Psychiatry, Pulmonology, Radiology & Imaging, Urology) **plus** live specialties/departments from `doctor_profiles` & `clinic_staff`. Each entry has `name`, `slug`, `doctor_count`, and matching active doctors (`id`, `full_name`, `degrees`, `specialization`, `avatar_url`, `room_number`, `visiting_days`, `visiting_hours`, `consultation_fee`, `follow_up_fee`).
-- **Mega-menu:** `frontend/src/components/layout/public-navbar.tsx` shows a clickable brand block on the far left (`<Link href="/">` with live clinic logo + **Mir Health** title `whitespace-nowrap` + tagline) followed by `Home · About Us · Doctors · Departments (hover) · Lab Facilities · Nurse · Live TV · Contact` and `Sign In / Patient Portal` CTAs (all `whitespace-nowrap shrink-0`, single-line on desktop within `max-w-[1400px]`). Hovering **Departments** (with a smooth hover-bridge + tap-to-toggle on mobile) opens a responsive **4-column** mega-menu (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) styled with the live brand accent; each item links to `/departments/[slug]`. **Nurse** → `/nurses` (home-care nursing) and **Live TV** → `/queue/display` (live waiting-room board).
+- **Mega-menu & Light-Surface Dropdowns:** `frontend/src/components/layout/public-navbar.tsx` shows a generous `shrink-0` brand block on the far left (`<Link href="/">` with live clinic logo + **Mir Health** title + tagline) followed by `Home · About Us · Doctors · Departments (hover) · Lab Facilities · Nurse · Contact` (all `whitespace-nowrap shrink-0`, single-line on desktop with `gap-1 lg:gap-2` inside `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full`). Both the **About Us** dropdown and the **Departments** 4-column mega-menu (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`, `p-5`, `gap-2`, `shadow-[0_20px_50px_rgba(15,23,42,0.14)]`) enforce a crisp pure-white `#ffffff` surface (`bg-white text-slate-900` + `style={{ backgroundColor: "#ffffff" }}`, with no OS dark-mode panel overrides). Each department item renders as a hospital service card with a tinted teal icon badge (`bg-teal-50 text-teal-600`, filling teal on hover), department title, doctor count, and link to `/departments/[slug]`. **Nurse** → `/nurses` (home-care nursing).
 - **Specialties filter:** `frontend/src/app/specialties/page.tsx` uses `DoctorDirectory`, which now shows a compact **Specialty / Department `<select>`** (`All Specialties (N)`, `Cardiology (7)`, …) beside the search input (`flex-col sm:flex-row`) instead of the old multi-row pill grid. The redundant `← Home` back button was removed so the **Mir Health** brand name renders in full.
 - **Detail pages:** `frontend/src/app/departments/page.tsx` (index grid) and `frontend/src/app/departments/[slug]/page.tsx` render the themed banner + breadcrumb, a **left department sidebar** (`lg:col-span-3`, active highlighted in the brand primary color) and a **doctors grid** (`lg:col-span-9`) with portrait, degrees, chamber/room, visiting schedule, fees in `৳ BDT`, and a **Book Appointment** button (`/dashboard/appointments/book?doctor_id=...`). Empty departments show a friendly hotline + "View All Doctors" state.
 
@@ -273,3 +295,119 @@ pytest -v tests/test_core_workflows.py
 - **Backend Swagger API Docs:** [http://localhost:8000/docs](http://localhost:8000/docs)
 - **Backend ReDoc:** [http://localhost:8000/redoc](http://localhost:8000/redoc)
 - **Backend Health Check:** [http://localhost:8000/health](http://localhost:8000/health)
+
+---
+
+## 8. Security Hardening & Production Checklist
+
+### Redis-backed public read caching
+Heavy public read endpoints are cached in Redis (`backend/app/core/redis.py` via `redis.asyncio`, `backend/app/api/v1/public.py`) with short TTLs and automatic invalidation on admin mutations:
+
+| Endpoint | TTL | Invalidated when |
+|---|---|---|
+| `GET /api/v1/public/departments` | 120s | doctor created/updated |
+| `GET /api/v1/public/lab-tests` | 120s | lab test created/updated/deleted |
+| `GET /api/v1/doctors` (public) | 120s | doctor created/updated |
+| `GET /api/v1/settings/public` & `/cms` | 300s | clinic settings/logo updated |
+
+Redis is optional: if it is temporarily unreachable, every cache/blocklist operation degrades to a safe no-op so the application keeps running.
+
+**Cache correctness fixes:**
+- Pydantic ORM models are serialized via `.model_dump(mode="json")` before being stored in Redis (`backend/app/core/redis.py:_to_jsonable`), so cached responses deserialize back to plain JSON objects instead of Python `repr()` strings.
+- Empty (`[]` / `{}`) responses are never cached (`cache_set_json_nonempty`), preventing a cold startup from poisoning Redis with empty results.
+- On backend startup, all stale `public:*` cache keys are flushed (`flush_all_public_cache` in `app/main.py` lifespan) so poisoned entries from prior deployments are cleared immediately.
+
+### JWT authentication hardening
+- **Access tokens** now live **60 minutes** (previously 7 days). Short-lived access tokens are rotated through the refresh endpoint.
+- **Refresh-token rotation:** every `POST /api/v1/auth/refresh` revokes the old refresh token and issues a new access + refresh token pair, so a captured refresh token becomes single-use.
+- **Redis-backed JTI blocklist:** `POST /api/v1/auth/logout` revokes both the access and refresh tokens by storing their `jti` in Redis for their remaining lifetime. Revoked tokens are rejected on `/auth/me` and `/auth/refresh`.
+- **Query-parameter auth removed:** tokens are accepted **only** via the `Authorization: Bearer` header (`backend/app/core/deps.py`, `frontend/src/lib/api-client.ts`). The `?token=` query string is no longer supported, preventing leakage into server access logs, browser history, and Referer headers.
+- **Frontend silent refresh:** `api-client.ts` attempts a silent refresh using the refresh token on a `401` before clearing the session and redirecting to `/login`. Logout (`frontend/src/lib/auth-context.tsx`) revokes tokens server-side before clearing localStorage.
+- **Password policy:** minimum registration password length raised from 6 to **8** (8–128 chars, requiring ≥1 letter, ≥1 digit, ≥1 special character), with a single shared validator across `/register` and `/patient-register` (`backend/app/schemas/auth.py`).
+
+### Role-Based Access Control (RBAC) hardening
+- Sensitive billing read endpoints now carry explicit `require_roles(...)` guards:
+  - `GET /api/v1/billing/invoices` (`list_invoices`): staff only (`SUPER_ADMIN`, `CLINIC_ADMIN`, `ACCOUNTANT`, `RECEPTIONIST`, `DOCTOR`). Patients use `GET /api/v1/billing/invoices/my` for their own bills.
+  - `GET /api/v1/billing/invoices/{id}` (`get_invoice`): staff may view any clinic invoice; patients may view **only their own invoices**.
+- CORS `allow_headers` tightened from wildcard `["*"]` to an explicit list: `["Authorization", "Content-Type", "X-Clinic-ID", "Accept"]` (`backend/app/main.py`).
+
+### Environment & secrets
+- `SECRET_KEY` must be a non-default value of ≥32 characters when `ENVIRONMENT=production` (enforced in `backend/app/core/config.py`).
+- Never commit `.env`. Keep `SECRET_KEY`, `POSTGRES_PASSWORD`, `SSLCZ_STORE_PASS`, etc. out of version control (`.gitignore` already excludes `.env`).
+
+### Frontend maintainability & type safety
+- **Appointment booking page split into modular sub-components** (`frontend/src/components/appointments/booking/`):
+  - `PatientSelectorStep.tsx` — patient search/dropdown, walk-in registration, preloaded patient handling.
+  - `DoctorSlotSelectorStep.tsx` — doctor directory with search/specialty filter, date picker, visit type, live slot grid.
+  - `BookingConfirmationSummary.tsx` — chief complaint, internal notes, prepaid checkout, submit + sandbox payment.
+- `frontend/src/app/dashboard/appointments/book/page.tsx` reduced from ~1,750 lines to a thin orchestrator that owns all queries, derived state, validation, and submit logic.
+- **Strict TypeScript interfaces** replace all `useQuery<any>` calls (`DoctorProfile[]`, `Patient[]`, `AvailableSlotsResponse`, `BookedSlotsResponse`, `Appointment[]`). Added `consultation_fee_bdt` to `DoctorProfile` and `BookedSlotsResponse` to `frontend/src/types/index.ts`.
+- `npx tsc --noEmit` passes with **zero errors**.
+
+### Timezone Consistency (Asia/Dhaka +06:00)
+All appointment timestamps now preserve the explicit `+06:00` (Asia/Dhaka) offset end-to-end, eliminating the 6-hour shift where `10:00 AM` was displaying as `04:00` across portals:
+
+- **Frontend (`book/page.tsx`):** `convertSlotToIso()` now appends `+06:00` to ISO strings instead of sending naive timestamps that PostgreSQL `TIMESTAMPTZ` would reinterpret as UTC.
+- **Backend (`slot_engine.py`):** Slot generation uses `DHAKA_TZ = timezone(timedelta(hours=6))` instead of `timezone.utc` for day boundaries and slot start/end times, so overlap checks and displayed slot labels match the clinic's local time.
+- **Doctor Portal (`doctor/page.tsx`):** `formatBookedSlot()`, `getLockBadgeText()`, and `getAppointmentDateTime()` now parse ISO components directly and render with `timeZone: "Asia/Dhaka"` instead of `new Date().toLocaleTimeString()` (which shifted UTC→local). Reschedule submits `+06:00` offset ISO instead of `.toISOString()` UTC conversion.
+
+### Instant Booking Drawer (Doctor Selection UX)
+Clicking any doctor card in the booking directory now immediately opens a slide-over **Booking Drawer** overlay instead of requiring the user to scroll past 100+ doctors:
+
+- **`BookingDrawer.tsx`** (`frontend/src/components/appointments/booking/`) — right-side slide-over drawer containing:
+  1. Doctor header (photo, name, specialty, chamber room, consultation fee)
+  2. Patient selection dropdown (staff/reception) or auto-filled profile (patients)
+  3. Date picker + available time slot grid with real-time booked-slot blocking
+  4. Visit type (New Consultation / Follow-up) & chief complaint
+  5. Payment method & instant confirm button (`Proceed to Pay ৳...`)
+- **`DoctorSlotSelectorStep.tsx`** — simplified to doctor grid only; clicking a doctor opens the drawer.
+- **`book/page.tsx`** — thin orchestrator that owns all queries and submit logic; renders the drawer as an overlay when a doctor is selected (also honors `?doctorId=` query param on arrival).
+- Entire booking flow completes inside the drawer without scrolling past the doctor grid.
+
+### Evercare-Style Split Specialities Showcase (Mir Health Homepage)
+
+The **"Centers of Excellence & Clinical Specialties"** section on the Mir Health homepage (`frontend/src/app/page.tsx`) was redesigned into an Evercare Hospital-style split layout (`frontend/src/components/home/FacilitiesAndSpecialtiesShowcase.tsx`):
+
+- **Two-Column Split (`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full`):**
+  - **Left Column (`lg:col-span-4`):** Warm doctor-patient consultation portrait photo filling the full height of the 3-row grid (`w-full h-full min-h-[480px] object-cover rounded-2xl shadow-md`).
+  - **Right Column (`lg:col-span-8 flex flex-col justify-between`):** `Our Specialities` heading (`text-3xl font-bold text-slate-900 mb-5`), followed by a compact icon tile grid and bottom controls row.
+
+- **4-Column × 3-Row Icon Tile Grid (`grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4`):**
+  - 24 clinical departments (Cardiology, Internal Medicine, Gynaecology & Obstetrics, Orthopaedics, Pediatrics, Neurology, Gastroenterology, Dermatology, ENT, Urology, Diabetes & Endocrinology, Physical Medicine, Psychiatry, Ophthalmology, Pulmonology, Nephrology, Rheumatology, Oncology, General Surgery, Critical Care, Radiology & Imaging, Pathology, Anaesthesiology, Dentistry)
+  - 12 tiles per page with circular `←` / `→` pagination arrows (`w-10 h-10`) on the bottom-left
+  - Each tile matches exact Evercare proportions (`flex h-[150px] w-full flex-col items-center justify-center space-y-4 rounded-xl border border-slate-200/80 px-3 py-4 text-center transition-all duration-200 group`):
+    - Default surface: `bg-[#F7FAFF] text-slate-800` with a bold `w-9 h-9` (`36px`) medical icon in deep navy/teal (`text-[#0A3161]`)
+    - Hover state: `hover:bg-[#0A3161] hover:border-[#0A3161] hover:shadow-lg` where both the icon (`group-hover:text-white`) and department title (`text-sm font-semibold leading-snug group-hover:text-white`) flip to crisp white
+    - Links directly to `/departments/[slug]`
+
+- **Bottom Controls Row:**
+  - Bottom-left: working circular pagination arrows (`←` `→`, `w-10 h-10`) to page through all 24+ departments
+  - Bottom-right: solid `View All Specialities` button (`bg-[#0A3161] hover:bg-teal-800 text-white px-6 py-2.5 rounded-lg font-medium`) linking to `/departments`
+
+- **Part 1 (Facilities):** `"Comprehensive Healthcare & Diagnostic Facilities"` section kept clean and compact above the specialties showcase, with 8 facility cards (Specialist Doctors & OPD, Advanced Pathology & Lab, Home Sample Collection, Dedicated Nursing Care, 24/7 Emergency & ICU, Health Checkup Packages, Online Digital Reports, Clinical Departments Directory).
+
+- **"Specialized Care & Doctor Chambers" directory** remains right below the showcase section (`frontend/src/app/page.tsx`).
+
+### Appointment Booking Validation Rules
+
+
+#### Block Past Time Slot Booking
+Appointments cannot be booked for dates or times in the past (Asia/Dhaka `+06:00`):
+
+- **Backend (`slot_engine.py`):** When generating available slots for today's date, any slot whose `start_time <= now(Asia/Dhaka)` is marked `is_available: false` with `is_past: true` and `reason: "PAST"`, so it never appears as bookable.
+- **Backend (`appointment_service.py`):** `POST /api/v1/appointments` and `POST /api/v1/appointments/admin-book` strictly reject requests where `start_time <= datetime.now(DHAKA_TZ)` with `HTTP 400` (`"Cannot book an appointment for a past date or time."`).
+- **Frontend (`BookingDrawer.tsx`):** The date picker enforces `min={dhakaToday}` (today's Asia/Dhaka date). On today's date, any time slot whose time has already passed is disabled with a subtle `"Passed"` badge and cannot be selected.
+- **Frontend (`book/page.tsx`):** Computes today's Dhaka date and passes it as `minDate` to the drawer; backend validation errors (`409`/`400`) are displayed inside the drawer as an alert banner.
+
+#### Prevent Same-Patient Concurrent / Double-Booking Across Doctors
+A patient cannot have overlapping active appointments with different doctors:
+
+- **Backend (`appointment_service.py`):** Before creating an appointment, queries active appointments (`status NOT IN ('CANCELLED', 'NO_SHOW')`) for the same `patient_id` and `clinic_id` that overlap the requested `[start_time, end_time)` window. Raises `HTTP 409` (`"You already have an active appointment scheduled at this time slot with another doctor."`) on overlap.
+- **Backend (`appointment.py`):** PostgreSQL `ExcludeConstraint` `prevent_patient_concurrent_appointment_overlap` on `(clinic_id, patient_id, tstzrange(start_time, end_time))` using `btree_gist`, enforced at the database level so concurrent requests cannot bypass the application check.
+- **Backend (`migrations/versions/f7a8b9c0d1e2_add_patient_concurrent_booking_constraint.py`):** Idempotent Alembic migration that creates `btree_gist` extension (if missing) and adds the exclusion constraint.
+- **Frontend (`BookingDrawer.tsx`):** Backend `409 Conflict` / `400 Bad Request` validation messages are displayed inside the drawer as a rose-tinted alert banner with the error detail.
+
+#### Database Migration
+Run `alembic upgrade head` (automatically executed on backend container startup via `docker compose`) to apply the patient concurrent booking exclusion constraint migration.
+
+

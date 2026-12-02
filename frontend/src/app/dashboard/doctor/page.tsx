@@ -144,11 +144,13 @@ export default function DoctorDashboard() {
       month: "short",
       day: "numeric",
       year: "numeric",
+      timeZone: "Asia/Dhaka",
     });
     const timeFormatted = d.toLocaleTimeString("en-US", {
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
+      timeZone: "Asia/Dhaka",
     });
     return `${dateFormatted} • ${timeFormatted}`;
   };
@@ -164,20 +166,17 @@ export default function DoctorDashboard() {
         const mer = match[3];
         if (mer === "PM" && h < 12) h += 12;
         if (mer === "AM" && h === 12) h = 0;
-        return new Date(y, m - 1, d, h, min, 0);
+        // Build a Dhaka-local time and attach explicit +06:00 offset so
+        // new Date() interprets it correctly regardless of browser timezone.
+        const iso = `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00+06:00`;
+        return new Date(iso);
       }
     }
     if (appt.start_time) {
       const mIso = appt.start_time.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
       if (mIso) {
-        return new Date(
-          Number(mIso[1]),
-          Number(mIso[2]) - 1,
-          Number(mIso[3]),
-          Number(mIso[4]),
-          Number(mIso[5]),
-          0
-        );
+        // Preserve the explicit offset from the ISO string; new Date() respects it.
+        return new Date(appt.start_time);
       }
       const parsed = new Date(appt.start_time);
       return isNaN(parsed.getTime()) ? null : parsed;
@@ -247,16 +246,17 @@ export default function DoctorDashboard() {
     if (!startTime) return "Locked";
     const d = new Date(startTime);
     const now = new Date();
-    const isSameDay = d.toDateString() === now.toDateString();
+    const isSameDay = d.toLocaleDateString("en-US", { timeZone: "Asia/Dhaka" }) === now.toLocaleDateString("en-US", { timeZone: "Asia/Dhaka" });
     const timeFormatted = d.toLocaleTimeString("en-US", {
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
+      timeZone: "Asia/Dhaka",
     });
     if (isSameDay) {
       return `Locked until ${timeFormatted}`;
     }
-    const dateFormatted = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    const dateFormatted = d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "Asia/Dhaka" });
     return `Locked until ${dateFormatted}, ${timeFormatted}`;
   };
 
@@ -287,7 +287,9 @@ export default function DoctorDashboard() {
     if (!slotTargetAppointment || !rescheduleDate || !rescheduleTime) return;
     setIsSlotSubmitting(true);
     try {
-      const newStartIso = new Date(`${rescheduleDate}T${rescheduleTime}:00`).toISOString();
+      // Preserve explicit +06:00 (Asia/Dhaka) offset so the backend stores the
+      // correct local time instead of shifting via toISOString() UTC conversion.
+      const newStartIso = `${rescheduleDate}T${rescheduleTime}:00+06:00`;
       await apiClient(`/appointments/${slotTargetAppointment.id}/reschedule`, {
         method: "POST",
         body: JSON.stringify({

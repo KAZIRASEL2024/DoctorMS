@@ -1001,7 +1001,8 @@ export default function LabFacilitiesPage() {
             <Link href="/" className="hover:text-emerald-400 transition">Home</Link>
             <Link href="/specialties" className="hover:text-emerald-400 transition">Specialties</Link>
             <Link href="/nurses" className="hover:text-emerald-400 transition">Home Care Nurses</Link>
-            <Link href="/login" className="hover:text-emerald-400 transition">Staff Sign In</Link>
+            {/* Temporary testing login link */}
+            <Link href="/login" className="hover:text-emerald-400 underline underline-offset-4 transition">Staff / Admin Sign In</Link>
           </div>
         </div>
       </footer>

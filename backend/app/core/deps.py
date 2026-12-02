@@ -1,13 +1,13 @@
 """FastAPI Dependency Injection: Authentication, Multi-Tenant Context & RBAC."""
 import uuid
 from typing import Optional, List, Callable, Any
-from fastapi import Depends, HTTPException, Header, Query, status
+from fastapi import Depends, HTTPException, Header, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.core.security import decode_token
+from app.core.security import decode_token, is_token_revoked
 from app.db.session import get_db
 from app.models.user import User, ClinicStaff, SystemRole, ClinicRole, AuditLog, AuditAction
 from app.models.tenant import Clinic
@@ -18,11 +18,15 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=F
 
 async def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
-    token_query: Optional[str] = Query(None, alias="token"),
     db: AsyncSession = Depends(get_db)
 ) -> User:
-    """Authenticates the Bearer JWT token (from Authorization header or ?token query) and returns the corresponding User."""
-    effective_token = token or token_query
+    """Authenticates the Bearer JWT token (Authorization header only) and returns the corresponding User.
+
+    Tokens are never accepted via the ``?token=`` query string (prevents leakage into
+    server access logs, browser history, and Referer headers). Revoked (logged-out)
+    tokens are rejected via the Redis-backed JWT blocklist.
+    """
+    effective_token = token
     if not effective_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -45,6 +49,14 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Reject revoked / logged-out tokens before returning the user.
+    if await is_token_revoked(effective_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token has been revoked. Please log in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
     stmt = (
         select(User)
         .where(User.id == user_id, User.is_active == True)
@@ -63,11 +75,10 @@ async def get_current_user(
 
 async def get_optional_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
-    token_query: Optional[str] = Query(None, alias="token"),
     db: AsyncSession = Depends(get_db)
 ) -> Optional[User]:
     """Gracefully validates the Bearer token if present, returns None if missing or invalid without throwing 401."""
-    effective_token = token or token_query
+    effective_token = token
     if not effective_token:
         return None
     try:

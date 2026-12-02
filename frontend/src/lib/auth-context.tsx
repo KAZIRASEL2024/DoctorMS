@@ -48,8 +48,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { token: storedToken, user: parsedUser, clinicId: storedClinicId };
   };
 
-  const logout = () => {
+  const logout = async () => {
     if (typeof window !== "undefined") {
+      const accessToken =
+        localStorage.getItem("access_token") || localStorage.getItem("token") || null;
+      const refreshToken = localStorage.getItem("refresh_token") || null;
+
+      // Best-effort server-side revocation of both access & refresh tokens so
+      // logged-out / stolen tokens cannot be reused (Redis JWT blocklist).
+      try {
+        await fetch(`${getBaseUrl()}/auth/logout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+          },
+          body: JSON.stringify({ refresh_token: refreshToken || "" }),
+          signal: AbortSignal.timeout(5000),
+        });
+      } catch {
+        // Ignore revocation failures; client-side cleanup still runs.
+      }
+
       localStorage.removeItem("access_token");
       localStorage.removeItem("token");
       localStorage.removeItem("refresh_token");

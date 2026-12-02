@@ -17,7 +17,7 @@ class LoginRequest(BaseModel):
 
 class RegisterUserRequest(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=6, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     phone: Optional[str] = None
@@ -36,15 +36,7 @@ class RegisterUserRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, v: str) -> str:
-        if len(v) < 6 or len(v) > 32:
-            raise ValueError("Password must be between 6 and 32 characters")
-        if not re.search(r"[A-Za-z]", v):
-            raise ValueError("Password must include at least 1 letter")
-        if not re.search(r"\d", v):
-            raise ValueError("Password must include at least 1 number")
-        if not re.search(r"[^A-Za-z0-9]", v):
-            raise ValueError("Password must include at least 1 special character")
-        return v
+        return _validate_password_strength(v)
 
 
 class PatientSelfRegisterRequest(BaseModel):
@@ -53,7 +45,7 @@ class PatientSelfRegisterRequest(BaseModel):
     full_name: Optional[str] = None
     phone: str
     email: EmailStr
-    password: str = Field(min_length=6, max_length=32)
+    password: str = Field(min_length=8, max_length=128)
     age: Optional[int] = Field(30, ge=1, le=120)
     date_of_birth: Optional[date] = None
     gender: Optional[str] = "MALE"
@@ -72,15 +64,20 @@ class PatientSelfRegisterRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, v: str) -> str:
-        if len(v) < 6 or len(v) > 32:
-            raise ValueError("Password must be between 6 and 32 characters")
-        if not re.search(r"[A-Za-z]", v):
-            raise ValueError("Password must include at least 1 letter")
-        if not re.search(r"\d", v):
-            raise ValueError("Password must include at least 1 number")
-        if not re.search(r"[^A-Za-z0-9]", v):
-            raise ValueError("Password must include at least 1 special character")
-        return v
+        return _validate_password_strength(v)
+
+
+def _validate_password_strength(v: str) -> str:
+    """Shared password-strength validator (8–128 chars, letter + digit + special char)."""
+    if len(v) < 8 or len(v) > 128:
+        raise ValueError("Password must be between 8 and 128 characters")
+    if not re.search(r"[A-Za-z]", v):
+        raise ValueError("Password must include at least 1 letter")
+    if not re.search(r"\d", v):
+        raise ValueError("Password must include at least 1 number")
+    if not re.search(r"[^A-Za-z0-9]", v):
+        raise ValueError("Password must include at least 1 special character")
+    return v
 
 
 class ProfileUpdateRequest(BaseModel):

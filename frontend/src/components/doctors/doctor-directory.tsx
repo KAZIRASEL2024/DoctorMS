@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
@@ -23,16 +23,43 @@ import {
 interface DoctorDirectoryProps {
   title?: string;
   subtitle?: string;
+  externalSearchQuery?: string;
+  externalCategory?: string;
+  externalSyncKey?: number;
 }
 
 export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
   title = "Our Specialist Physicians & Chambers",
   subtitle = "Browse verified senior consultants, see their visiting schedules and chamber rooms, and book your appointment directly.",
+  externalSearchQuery,
+  externalCategory,
+  externalSyncKey = 0,
 }) => {
   const router = useRouter();
   const { user } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+
+  // Sync from ?q= query parameter on mount (e.g. /specialties?q=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
+    const specialty = params.get("specialty");
+    if (q) setSearchQuery(q);
+    if (specialty) setSelectedCategory(specialty);
+  }, []);
+
+  // Sync from homepage UnifiedSearchGateway when triggered
+  useEffect(() => {
+    if (externalSyncKey <= 0) return;
+    if (externalSearchQuery !== undefined) {
+      setSearchQuery(externalSearchQuery);
+    }
+    if (externalCategory !== undefined) {
+      setSelectedCategory(externalCategory);
+    }
+  }, [externalSyncKey, externalSearchQuery, externalCategory]);
 
   // Fetch doctors publicly without requiring auth
   const { data: rawDoctors = [], isLoading, error } = useQuery<DoctorProfile[]>({
@@ -67,9 +94,16 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const fullName = `${doc.first_name || ""} ${doc.last_name || ""}`.toLowerCase();
+        const formattedName = formatDoctorName(doc.first_name, doc.last_name).toLowerCase();
         const degrees = (doc.degrees || doc.qualifications || "").toLowerCase();
         const chamber = (doc.chamber_location || "").toLowerCase();
-        return fullName.includes(q) || docCat.includes(q) || degrees.includes(q) || chamber.includes(q);
+        return (
+          fullName.includes(q) ||
+          formattedName.includes(q) ||
+          docCat.includes(q) ||
+          degrees.includes(q) ||
+          chamber.includes(q)
+        );
       }
 
       return true;

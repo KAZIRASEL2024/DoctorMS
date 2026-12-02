@@ -304,7 +304,8 @@ class TimeSlot(BaseModel):
     start_time: datetime
     end_time: datetime
     is_available: bool
-    reason: Optional[str] = None  # None, "BOOKED", "BREAK", "LEAVE"
+    is_past: bool = False
+    reason: Optional[str] = None  # None, "BOOKED", "BREAK", "LEAVE", "PAST"
 
 
 class AvailableSlotsResponse(BaseModel):

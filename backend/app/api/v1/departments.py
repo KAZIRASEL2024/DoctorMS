@@ -9,6 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
+from app.api.v1.public import (
+    get_cached_departments,
+    set_cached_departments,
+)
 from app.models.doctor import DoctorProfile
 from app.models.user import ClinicStaff
 
@@ -99,6 +103,11 @@ async def list_public_departments(
     ``doctor_profiles`` and ``clinic_staff``. Each department includes ``name``,
     ``slug``, ``doctor_count`` and the list of matching active doctors.
     """
+    # 1. Serve from Redis cache when available (short TTL, public read-only data).
+    cached = await get_cached_departments(str(clinic_id) if clinic_id else None)
+    if cached is not None:
+        return cached
+
     stmt = (
         select(DoctorProfile)
         .where(DoctorProfile.is_available_for_booking == True)  # noqa: E712
@@ -163,4 +172,5 @@ async def list_public_departments(
         )
 
     result.sort(key=lambda x: x["name"].lower())
+    await set_cached_departments(str(clinic_id) if clinic_id else None, result)
     return result

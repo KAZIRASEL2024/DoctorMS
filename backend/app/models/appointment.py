@@ -169,7 +169,7 @@ class Appointment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         Index("ix_appointments_doctor_date", "clinic_id", "doctor_id", "start_time"),
         Index("ix_appointments_patient_date", "clinic_id", "patient_id", "start_time"),
         Index("ix_appointments_status_date", "clinic_id", "status", "start_time"),
-        # PostgreSQL Double-Booking Exclusion Constraint:
+        # PostgreSQL Double-Booking Exclusion Constraint (doctor):
         # Requires: CREATE EXTENSION IF NOT EXISTS btree_gist;
         ExcludeConstraint(
             (text("doctor_id"), "="),
@@ -177,6 +177,16 @@ class Appointment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
             where=text("status NOT IN ('CANCELLED', 'NO_SHOW')"),
             using="gist",
             name="prevent_doctor_appointment_overlap"
+        ),
+        # PostgreSQL Double-Booking Exclusion Constraint (patient across doctors):
+        # Requires: CREATE EXTENSION IF NOT EXISTS btree_gist;
+        ExcludeConstraint(
+            (text("clinic_id"), "="),
+            (text("patient_id"), "="),
+            (func.tstzrange(text("start_time"), text("end_time")), "&&"),
+            where=text("status NOT IN ('CANCELLED', 'NO_SHOW')"),
+            using="gist",
+            name="prevent_patient_concurrent_appointment_overlap"
         ),
     )
 

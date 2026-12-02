@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.api.v1.router import api_v1_router
 from app.db.session import engine, AsyncSessionLocal, get_db
 from app.db.seed import seed_demo_data
+from app.api.v1.public import flush_all_public_cache
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,14 @@ async def lifespan(app: FastAPI):
             await seed_demo_data(session)
         except Exception as exc:
             logger.warning("Demo seed skipped or deferred (run 'alembic upgrade head' first): %s", exc)
+
+    # Flush any stale/poisoned public cache keys left from previous deployments so
+    # a cold startup never serves empty or malformed cached responses.
+    try:
+        flushed = await flush_all_public_cache()
+        logger.info("Flushed %d stale public cache keys on startup", flushed)
+    except Exception as exc:
+        logger.warning("Public cache flush skipped (Redis may be unavailable): %s", exc)
 
     yield
     await engine.dispose()
@@ -46,7 +55,7 @@ app.add_middleware(
     allow_origin_regex=settings.resolved_cors_origin_regex,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "X-Clinic-ID", "Accept"],
     expose_headers=["*"],
 )
 

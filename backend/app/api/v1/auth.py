@@ -1,14 +1,15 @@
 """Authentication and Tenant-Switching API Endpoints."""
 import uuid
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from typing import List, Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.security import (
-    hash_password, verify_password, create_access_token, create_refresh_token, decode_token
+    hash_password, verify_password, create_access_token, create_refresh_token,
+    decode_token, revoke_token, is_token_revoked,
 )
 from app.core.deps import get_current_user
 from app.core.avatars import pick_default_avatar
@@ -18,7 +19,8 @@ from app.models.patient import Patient, Gender, BloodGroup
 from app.models.doctor import DoctorProfile
 from app.schemas.auth import (
     LoginRequest, RegisterUserRequest, TokenResponse, UserResponse,
-    RefreshTokenRequest, ClinicMembershipInfo, PatientSelfRegisterRequest, ProfileUpdateRequest
+    RefreshTokenRequest, ClinicMembershipInfo, PatientSelfRegisterRequest, ProfileUpdateRequest,
+    _validate_password_strength,
 )
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -67,11 +69,12 @@ async def register(request: RegisterUserRequest, db: AsyncSession = Depends(get_
             )
         request.phone = phone_clean
 
-    pw = request.password
-    if not (6 <= len(pw) <= 32 and re.search(r"[A-Za-z]", pw) and re.search(r"\d", pw) and re.search(r"[^A-Za-z0-9]", pw)):
+    try:
+        _validate_password_strength(request.password)
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be 6–32 characters and include at least 1 letter, 1 number, and 1 special character"
+            detail=str(exc)
         )
 
     existing_stmt = select(User).where(User.email == request.email)
@@ -172,6 +175,13 @@ async def refresh_token(request: RefreshTokenRequest, db: AsyncSession = Depends
     except Exception:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired refresh token")
 
+    # Reject revoked refresh tokens (logout or prior rotation).
+    if await is_token_revoked(request.refresh_token):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token has been revoked. Please log in again.",
+        )
+
     stmt = select(User).where(User.id == user_id, User.is_active == True).options(
         selectinload(User.clinic_memberships).selectinload(ClinicStaff.clinic)
     )
@@ -198,6 +208,9 @@ async def refresh_token(request: RefreshTokenRequest, db: AsyncSession = Depends
         "active_clinic_id": str(default_clinic_id) if default_clinic_id else None
     }
 
+    # Rotate refresh tokens: revoke the old one so it cannot be reused.
+    await revoke_token(request.refresh_token)
+
     new_access_token = create_access_token(subject=str(user.id), claims=claims)
     new_refresh_token = create_refresh_token(subject=str(user.id))
 
@@ -207,6 +220,23 @@ async def refresh_token(request: RefreshTokenRequest, db: AsyncSession = Depends
         user=format_user_response(user),
         active_clinic_id=default_clinic_id
     )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(
+    request: RefreshTokenRequest,
+    authorization: Optional[str] = Header(None),
+    current_user: User = Depends(get_current_user),
+):
+    """Revokes the current access and refresh tokens so they can no longer be reused."""
+    access_token: Optional[str] = None
+    if authorization and authorization.startswith("Bearer "):
+        access_token = authorization[len("Bearer "):].strip()
+    if access_token:
+        await revoke_token(access_token)
+    if request.refresh_token:
+        await revoke_token(request.refresh_token)
+    return None
 
 
 @router.get("/me", response_model=UserResponse)
@@ -235,11 +265,12 @@ async def patient_register(request: PatientSelfRegisterRequest, db: AsyncSession
         )
     request.phone = phone_clean
 
-    pw = request.password
-    if not (6 <= len(pw) <= 32 and re.search(r"[A-Za-z]", pw) and re.search(r"\d", pw) and re.search(r"[^A-Za-z0-9]", pw)):
+    try:
+        _validate_password_strength(request.password)
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be 6–32 characters and include at least 1 letter, 1 number, and 1 special character"
+            detail=str(exc)
         )
 
     existing_stmt = select(User).where(User.email == request.email)

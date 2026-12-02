@@ -230,6 +230,7 @@ export interface DoctorProfile {
   visiting_days?: string;
   visiting_hours?: string;
   consultation_fee: number;
+  consultation_fee_bdt?: number;
   follow_up_fee: number;
   is_available_for_booking: boolean;
   current_status?: string;
@@ -351,6 +352,10 @@ export interface AvailableSlotsResponse {
   date: string;
   slot_duration_minutes: number;
   slots: TimeSlot[];
+}
+
+export interface BookedSlotsResponse {
+  booked_slots: string[];
 }
 
 export interface LiveQueueItem {

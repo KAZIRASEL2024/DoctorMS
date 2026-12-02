@@ -9,6 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.api.v1.public import (
+    get_cached_clinic,
+    set_cached_clinic,
+    invalidate_clinic_cache,
+    invalidate_departments_cache,
+)
 from app.core.deps import get_current_user, get_current_tenant, require_roles, TenantContext, log_audit_event
 from app.models.settings import WebsiteSettings
 from app.models.tenant import Clinic
@@ -16,7 +22,6 @@ from app.models.user import ClinicRole, SystemRole, User, AuditAction
 from app.schemas.settings import (
     WebsiteSettingsUpdate, WebsiteSettingsResponse, LogoUploadResponse
 )
-
 router = APIRouter(prefix="/settings", tags=["Website Settings & CMS"])
 
 # Persist uploaded logos on disk (never as raw Base64 in the database) and serve
@@ -106,7 +111,15 @@ async def get_public_website_settings(db: AsyncSession = Depends(get_db)):
     Returns the hospital name, logo URL, emergency hotline, and hero text.
     No authentication required — consumed by Landing Page, Navbar, and Login Screen.
     """
-    return await get_or_create_settings(db)
+    # 1. Serve from Redis cache when available (short TTL, public read-only data).
+    cached = await get_cached_clinic(None)
+    if cached is not None:
+        return cached
+
+    settings_obj = await get_or_create_settings(db)
+    payload = WebsiteSettingsResponse.model_validate(settings_obj).model_dump(mode="json")
+    await set_cached_clinic(None, payload)
+    return payload
 
 
 @router.get("/website", response_model=WebsiteSettingsResponse)
@@ -159,6 +172,10 @@ async def update_website_settings(
 
     await db.commit()
     await db.refresh(settings_obj)
+
+    # Evict public clinic & departments caches (branding changed).
+    await invalidate_clinic_cache()
+    await invalidate_departments_cache()
 
     # HIPAA / Admin Audit Trail Logging
     try:
@@ -239,10 +256,14 @@ async def upload_hospital_logo(
         c_stmt = select(Clinic).where(Clinic.id == settings_obj.clinic_id)
         c_res = await db.execute(c_stmt)
         clinic = c_res.scalar_one_or_none()
-        if clinic:
-            clinic.logo_url = resolved_logo_url
+    if clinic:
+        clinic.logo_url = resolved_logo_url
 
     await db.commit()
+
+    # Evict public clinic & departments caches (logo/branding changed).
+    await invalidate_clinic_cache()
+    await invalidate_departments_cache()
 
     # HIPAA / Admin Audit Trail Logging
     try:

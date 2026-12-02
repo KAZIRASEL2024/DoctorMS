@@ -30,8 +30,9 @@ class Settings(BaseSettings):
         "doctorms-super-secret-production-and-development-jwt-key-32chars",
     )
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days so sessions persist across shifts
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60  # 1-hour access tokens; rotated via /auth/refresh
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30  # 30 days
+    JWT_BLOCKLIST_TTL_SECONDS: int = 60 * 60 * 24 * 30  # blocklist entries mirror refresh-token lifetime
 
     # Database
     DATABASE_URL: str = "sqlite+aiosqlite:///./doctorms_dev.db"

@@ -101,10 +101,19 @@ export default function SpecialtiesPage() {
 
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-4">
             <p>© 2026 {settings?.hospital_name || "Hospital Management"}. All rights reserved.</p>
-            <p className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Currency: ৳ (BDT) • Instant E-Prescription with QR Verification</span>
-            </p>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <p className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span>Currency: ৳ (BDT) • Instant E-Prescription with QR Verification</span>
+              </p>
+              {/* Temporary testing login link */}
+              <Link
+                href="/login"
+                className="text-slate-400 hover:text-emerald-400 underline underline-offset-4 transition"
+              >
+                Staff / Admin Sign In
+              </Link>
+            </div>
           </div>
         </div>
       </footer>

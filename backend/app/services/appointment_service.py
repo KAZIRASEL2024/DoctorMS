@@ -3,6 +3,9 @@ import json
 import uuid
 from typing import List, Optional, Tuple
 from datetime import datetime, date, time as dt_time, timezone, timedelta
+from zoneinfo import ZoneInfo
+
+DHAKA_TZ = timezone(timedelta(hours=6))
 from fastapi import HTTPException, status
 from sqlalchemy import select, and_, or_, func, inspect as sa_inspect
 from sqlalchemy.exc import IntegrityError
@@ -757,6 +760,36 @@ async def validate_active_and_slot_conflicts(
                 detail="Duplicate booking prevented: An appointment already exists for this patient, doctor, and time slot."
             )
 
+    # Cross-doctor patient concurrent booking prevention:
+    # Same patient cannot have overlapping active appointments with any doctor.
+    if patient_id is not None:
+        patient_overlap_stmt = select(Appointment).where(
+            and_(
+                Appointment.patient_id == patient_id,
+                Appointment.status.notin_([AppointmentStatus.CANCELLED, AppointmentStatus.NO_SHOW]),
+                Appointment.start_time < end_dt,
+                Appointment.end_time > start_dt,
+            )
+        )
+        existing_overlap = (await db.execute(patient_overlap_stmt)).scalar_one_or_none()
+        if existing_overlap:
+            overlap_date = (
+                getattr(existing_overlap, "scheduled_date", None)
+                or (existing_overlap.start_time.strftime("%Y-%m-%d") if existing_overlap.start_time else "upcoming date")
+            )
+            overlap_slot = (
+                getattr(existing_overlap, "time_slot", None)
+                or (existing_overlap.start_time.strftime("%I:%M %p") if existing_overlap.start_time else "scheduled slot")
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"You already have an active appointment ({existing_overlap.appointment_number}) "
+                    f"scheduled at this time slot with another doctor on {overlap_date} at {overlap_slot}. "
+                    f"Please complete or cancel it before booking again."
+                ),
+            )
+
 
 async def create_appointment_booking(
     db: AsyncSession,
@@ -769,6 +802,15 @@ async def create_appointment_booking(
         await expire_unpaid_cash_holds(db)
 
         start_dt, end_dt, exact_scheduled_date, exact_time_slot = resolve_appointment_window(request)
+
+        # Reject past bookings: start_time must be strictly after now(Asia/Dhaka)
+        start_dt_aware = start_dt.replace(tzinfo=DHAKA_TZ)
+        if start_dt_aware <= datetime.now(DHAKA_TZ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot book an appointment for a past date or time."
+            )
+
         doctor = await resolve_doctor_profile(db, request.doctor_id)
         effective_clinic_id = doctor.clinic_id or tenant.clinic_id
 
@@ -985,6 +1027,16 @@ async def create_admin_appointment_booking(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Appointment start_time must be strictly before end_time"
+        )
+
+    # Reject past bookings: start_time must be strictly after now(Asia/Dhaka)
+    start_dt_aware = request.start_time
+    if start_dt_aware.tzinfo is None:
+        start_dt_aware = start_dt_aware.replace(tzinfo=DHAKA_TZ)
+    if start_dt_aware <= datetime.now(DHAKA_TZ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot book an appointment for a past date or time."
         )
 
     doctor = await resolve_doctor_profile(db, str(request.doctor_id))

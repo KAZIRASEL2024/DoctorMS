@@ -83,31 +83,38 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     headers["X-Clinic-ID"] = activeClinicId;
   }
 
-  const controller = new AbortController();
   const timeoutMs = options.timeout ?? 10000;
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  // Perform a single fetch with the given init, enforcing the request timeout.
+  async function doFetch(init: RequestInit): Promise<Response> {
+    const ctrl = new AbortController();
+    const tId = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: init.signal ?? ctrl.signal });
+    } catch (err: any) {
+      if (err?.name === "AbortError" || err instanceof TypeError) {
+        throw new Error(
+          "Cannot reach backend server on port 8000. Please ensure FastAPI (uvicorn) is running."
+        );
+      }
+      throw err;
+    } finally {
+      clearTimeout(tId);
+    }
+  }
 
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...options,
-      headers,
-      signal: options.signal ?? controller.signal,
-    });
+    response = await doFetch({ ...options, headers });
   } catch (err: any) {
-    if (err?.name === "AbortError" || err instanceof TypeError) {
-      throw new Error(
-        "Cannot reach backend server on port 8000. Please ensure FastAPI (uvicorn) is running."
-      );
-    }
     throw err;
-  } finally {
-    clearTimeout(timeoutId);
   }
 
+  // 401 handling with silent token refresh before forcing a login redirect.
   if (response.status === 401 && typeof window !== "undefined") {
     const isPublic = isPublicRoute(url);
     const isAuthMe = url.includes("/auth/me");
+    const isRefresh = url.includes("/auth/refresh");
     const isPublicPage =
       window.location.pathname === "/" ||
       window.location.pathname.startsWith("/login") ||
@@ -117,24 +124,65 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
       window.location.pathname.startsWith("/lab-facilities") ||
       window.location.pathname.startsWith("/queue/display");
 
-    // Only clean session if explicitly on /api/v1/auth/me or if the user is strictly inside a protected route
-    // Never wipe tokens when visiting "/" or navigating between public pages
-    if (token && !isPublic && (isAuthMe || !isPublicPage)) {
-      if (!isRedirectingToLogin && !window.location.pathname.startsWith("/login")) {
-        isRedirectingToLogin = true;
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("token");
-        localStorage.removeItem("refresh_token");
-        localStorage.removeItem("user_info");
-        localStorage.removeItem("user");
-        localStorage.removeItem("active_clinic_id");
+    const shouldWipeSession =
+      token &&
+      !isPublic &&
+      (isAuthMe || !isPublicPage) &&
+      !window.location.pathname.startsWith("/login");
 
-        const currentPath = window.location.pathname + window.location.search;
-        const redirectParam = currentPath && currentPath !== "/" ? `?redirect=${encodeURIComponent(currentPath)}` : "";
-        window.location.href = `/login${redirectParam}`;
+    // Attempt silent refresh using the refresh token before destroying the session.
+    const refreshToken = localStorage.getItem("refresh_token");
+    const canRefresh =
+      shouldWipeSession &&
+      !!refreshToken &&
+      !isRefresh &&
+      !isAuthMe &&
+      !isRedirectingToLogin;
+
+    if (canRefresh) {
+      try {
+        const refreshRes = await doFetch({
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (refreshRes.ok) {
+          const data = await refreshRes.json();
+          if (data?.access_token) {
+            localStorage.setItem("access_token", data.access_token);
+            localStorage.setItem("token", data.access_token);
+            if (data.refresh_token) {
+              localStorage.setItem("refresh_token", data.refresh_token);
+            }
+            // Retry the original request once with the fresh access token.
+            const retryHeaders: Record<string, string> = { ...headers };
+            retryHeaders["Authorization"] = `Bearer ${data.access_token}`;
+            response = await doFetch({ ...options, headers: retryHeaders });
+          }
+        }
+      } catch {
+        // Fall through to session wipe below.
       }
     }
-    throw new Error("Session expired or unauthorized. Please log in again.");
+
+    // Only wipe + redirect if we still have an unrecovered 401 on a protected route.
+    if (response.status === 401 && shouldWipeSession && !isRedirectingToLogin) {
+      isRedirectingToLogin = true;
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("token");
+      localStorage.removeItem("refresh_token");
+      localStorage.removeItem("user_info");
+      localStorage.removeItem("user");
+      localStorage.removeItem("active_clinic_id");
+
+      const currentPath = window.location.pathname + window.location.search;
+      const redirectParam = currentPath && currentPath !== "/" ? `?redirect=${encodeURIComponent(currentPath)}` : "";
+      window.location.href = `/login${redirectParam}`;
+    }
+
+    if (response.status === 401) {
+      throw new Error("Session expired or unauthorized. Please log in again.");
+    }
   }
 
   if (response.status === 403) {
