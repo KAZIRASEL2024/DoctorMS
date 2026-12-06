@@ -61,6 +61,9 @@ class Patient(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin, SoftDelete
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     phone: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
 
+    # Optional profile photo (relative /uploads/avatars/<filename> URL, never Base64)
+    avatar_url: Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+
     # Address
     address_line: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

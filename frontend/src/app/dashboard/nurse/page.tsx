@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Clock3,
-  DollarSign,
   ShieldCheck,
   Award,
   Sparkles,
@@ -358,7 +357,7 @@ export default function NurseDashboardPage() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
         {/* Patient Rating & Feedback */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Patient Rating</p>
             <div className="flex items-center gap-1.5 mt-1">
@@ -377,7 +376,7 @@ export default function NurseDashboardPage() {
         </div>
 
         {/* Total Bookings */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Bookings</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{totalBookings}</p>
@@ -389,7 +388,7 @@ export default function NurseDashboardPage() {
         </div>
 
         {/* Pending / Active Shifts */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active & Scheduled</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
@@ -405,7 +404,7 @@ export default function NurseDashboardPage() {
         </div>
 
         {/* Completed Shifts */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Completed Sessions</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">{completedBookings.length}</p>
@@ -417,7 +416,7 @@ export default function NurseDashboardPage() {
         </div>
 
         {/* Completed Revenue & Overtime */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div className="interactive-card bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total Revenue</p>
             <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1 tabular-nums">
@@ -505,7 +504,7 @@ export default function NurseDashboardPage() {
           <div className="w-full overflow-x-auto">
             <table className="min-w-[950px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-bold text-slate-500 uppercase tracking-wider">
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
                   <th className="py-3.5 px-4 whitespace-nowrap">Booking Code</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Patient Details</th>
                   <th className="py-3.5 px-4 whitespace-nowrap">Schedule & Duration</th>
@@ -525,7 +524,7 @@ export default function NurseDashboardPage() {
                   const awaitingPayment = !isPaid && !isCompleted;
 
                   return (
-                    <tr key={b.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr key={b.id} className="interactive-row transition-colors duration-150">
                       {/* Booking Code */}
                       <td className="py-3.5 px-4">
                         <div className="font-mono font-bold text-slate-900 text-xs">

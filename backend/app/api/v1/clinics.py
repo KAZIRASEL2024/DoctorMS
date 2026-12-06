@@ -1,14 +1,17 @@
 """Clinic Management & Staff Onboarding API Endpoints."""
+import os
 import uuid
 from typing import List
 from datetime import datetime, timezone, timedelta, time
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.security import hash_password
+from app.core.avatars import pick_default_avatar
 from app.core.deps import get_current_user, get_current_tenant, require_roles, TenantContext
 from app.models.tenant import Clinic, ClinicSubscription, SubscriptionPlan, SubscriptionStatus
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole
@@ -153,6 +156,7 @@ async def list_clinic_staff(
                 first_name=s.user.first_name,
                 last_name=s.user.last_name,
                 role=s.role,
+                avatar_url=s.user.avatar_url,
                 designation=(nurse.education if (is_nurse and nurse) else s.designation) or ("Registered Nurse" if is_nurse else None),
                 department=(f"Home Care ({nurse.service_location})" if (is_nurse and nurse) else s.department) or ("Home Care Nursing" if is_nurse else None),
                 is_active=s.is_active,
@@ -167,6 +171,8 @@ async def list_clinic_staff(
                 visiting_hours=doc.visiting_hours if doc else ("Morning / Evening / 24hr" if is_nurse else None),
                 consultation_fee=float(doc.consultation_fee) if doc and doc.consultation_fee is not None else (float(nurse.service_fee_bdt) if (is_nurse and nurse) else (1000.0 if is_doc else None)),
                 follow_up_fee=float(doc.follow_up_fee) if doc and doc.follow_up_fee is not None else (0.0 if is_nurse else (500.0 if is_doc else None)),
+                lab_commission_percent=float(doc.lab_commission_percent) if doc and doc.lab_commission_percent is not None else None,
+                consultation_commission_percent=float(doc.consultation_commission_percent) if doc and doc.consultation_commission_percent is not None else None,
                 is_available_for_booking=doc.is_available_for_booking if doc else (nurse.is_available if (is_nurse and nurse) else (True if is_doc else None))
             )
         )
@@ -192,10 +198,27 @@ async def add_clinic_staff(
             last_name=request.last_name,
             phone=request.phone,
             system_role=SystemRole.STAFF,
+            avatar_url=request.avatar_url or pick_default_avatar(
+                role=request.role.value,
+                full_name=f"{request.first_name} {request.last_name}".strip(),
+                seed=request.email,
+                is_doctor=(request.role == ClinicRole.DOCTOR),
+            ),
             is_active=True
         )
         db.add(user)
         await db.flush()
+    elif not user.avatar_url:
+        user.avatar_url = pick_default_avatar(
+            role=request.role.value,
+            full_name=f"{user.first_name} {user.last_name}".strip(),
+            seed=user.email,
+            is_doctor=(request.role == ClinicRole.DOCTOR),
+        )
+
+    # Apply an explicitly uploaded avatar (overrides default) for new or existing users
+    if request.avatar_url:
+        user.avatar_url = request.avatar_url
 
     # Check if already staff in this clinic
     existing_staff_res = await db.execute(
@@ -233,6 +256,11 @@ async def add_clinic_staff(
                 full_name=f"Nurse {request.first_name} {request.last_name}".strip(),
                 phone=request.phone or "01700000000",
                 email=request.email,
+                avatar_url=user.avatar_url or pick_default_avatar(
+                    role="NURSE",
+                    full_name=f"Nurse {request.first_name} {request.last_name}".strip(),
+                    seed=request.email,
+                ),
                 education=request.qualifications or request.degrees or "B.Sc in Nursing",
                 experience_years=request.designation or "5+ years",
                 service_location=request.chamber_location or "Dhaka Central",
@@ -278,6 +306,12 @@ async def add_clinic_staff(
                 follow_up_fee=follow_fee,
                 follow_up_validity_days=14,
                 bio=f"Senior medical consultant specializing in {spec}.",
+                avatar_url=user.avatar_url or pick_default_avatar(
+                    role="DOCTOR",
+                    full_name=f"{request.first_name} {request.last_name}".strip(),
+                    seed=request.email,
+                    is_doctor=True,
+                ),
                 is_available_for_booking=True if request.is_available is None else request.is_available
             )
             db.add(doctor_obj)
@@ -306,7 +340,18 @@ async def add_clinic_staff(
                 )
                 db.add(d_break)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        constraint_text = str(getattr(exc, "orig", exc)).lower()
+        if "phone" in constraint_text:
+            detail = "This phone number is already registered"
+        elif "email" in constraint_text:
+            detail = "This work email is already registered"
+        else:
+            detail = "This staff member is already registered with the provided details"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     await db.refresh(staff)
 
     return StaffResponse(
@@ -317,6 +362,7 @@ async def add_clinic_staff(
         first_name=user.first_name,
         last_name=user.last_name,
         role=staff.role,
+        avatar_url=user.avatar_url,
         designation=staff.designation,
         department=staff.department,
         is_active=staff.is_active,
@@ -331,6 +377,8 @@ async def add_clinic_staff(
         visiting_hours=doctor_obj.visiting_hours if doctor_obj else None,
         consultation_fee=float(doctor_obj.consultation_fee) if doctor_obj and doctor_obj.consultation_fee is not None else None,
         follow_up_fee=float(doctor_obj.follow_up_fee) if doctor_obj and doctor_obj.follow_up_fee is not None else None,
+        lab_commission_percent=float(doctor_obj.lab_commission_percent) if doctor_obj and doctor_obj.lab_commission_percent is not None else None,
+        consultation_commission_percent=float(doctor_obj.consultation_commission_percent) if doctor_obj and doctor_obj.consultation_commission_percent is not None else None,
         is_available_for_booking=doctor_obj.is_available_for_booking if doctor_obj else None
     )
 
@@ -357,17 +405,29 @@ async def update_staff_doctor_fee(
     if not staff:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Staff member not found")
 
+    # Apply an explicitly uploaded avatar (overrides existing) when provided
+    if request.avatar_url:
+        staff.user.avatar_url = request.avatar_url
+
     if staff.role == ClinicRole.NURSE:
         np_stmt = select(NurseProfile).where(NurseProfile.user_id == staff.user_id)
         np_res = await db.execute(np_stmt)
         nurse_p = np_res.scalar_one_or_none()
         if not nurse_p:
+            nurse_avatar = staff.user.avatar_url or pick_default_avatar(
+                role="NURSE",
+                full_name=f"Nurse {staff.user.first_name} {staff.user.last_name}".strip(),
+                seed=str(staff.user_id),
+            )
+            if not staff.user.avatar_url:
+                staff.user.avatar_url = nurse_avatar
             nurse_p = NurseProfile(
                 clinic_id=tenant.clinic_id,
                 user_id=staff.user_id,
                 full_name=f"Nurse {staff.user.first_name} {staff.user.last_name}".strip(),
                 phone=staff.user.phone or "01700000000",
                 email=staff.user.email,
+                avatar_url=nurse_avatar,
                 education=request.qualifications or request.degrees or "B.Sc in Nursing",
                 experience_years="5+ years",
                 service_location=request.chamber_location or "Dhaka Central",
@@ -385,6 +445,8 @@ async def update_staff_doctor_fee(
                 nurse_p.education = request.degrees or request.qualifications
             if request.is_available_for_booking is not None:
                 nurse_p.is_available = request.is_available_for_booking
+            if request.avatar_url:
+                nurse_p.avatar_url = request.avatar_url
         await db.commit()
         await db.refresh(staff)
         return StaffResponse(
@@ -400,6 +462,7 @@ async def update_staff_doctor_fee(
             is_active=staff.is_active,
             created_at=staff.created_at,
             doctor_id=None,
+            avatar_url=staff.user.avatar_url,
             specialization=f"Home Care ({nurse_p.service_location})",
             specialty=f"Home Care ({nurse_p.service_location})",
             qualifications=nurse_p.education,
@@ -433,6 +496,14 @@ async def update_staff_doctor_fee(
         # Create doctor profile
         spec = request.specialization or request.specialty or staff.department or "General Medicine"
         quals = request.degrees or request.qualifications or "MBBS, MD"
+        doc_avatar = staff.user.avatar_url or pick_default_avatar(
+            role="DOCTOR",
+            full_name=f"{staff.user.first_name} {staff.user.last_name}".strip(),
+            seed=str(staff.user_id),
+            is_doctor=True,
+        )
+        if not staff.user.avatar_url:
+            staff.user.avatar_url = doc_avatar
         doctor = DoctorProfile(
             clinic_id=tenant.clinic_id,
             user_id=staff.user_id,
@@ -448,12 +519,19 @@ async def update_staff_doctor_fee(
             follow_up_fee=request.follow_up_fee,
             follow_up_validity_days=14,
             bio=f"Medical specialist in {spec}.",
-            is_available_for_booking=True if request.is_available_for_booking is None else request.is_available_for_booking
+            avatar_url=doc_avatar,
+            is_available_for_booking=True if request.is_available_for_booking is None else request.is_available_for_booking,
+            lab_commission_percent=request.lab_commission_percent or 0.0,
+            consultation_commission_percent=request.consultation_commission_percent or 0.0,
         )
         db.add(doctor)
     else:
         doctor.consultation_fee = request.consultation_fee
         doctor.follow_up_fee = request.follow_up_fee
+        if request.lab_commission_percent is not None:
+            doctor.lab_commission_percent = request.lab_commission_percent
+        if request.consultation_commission_percent is not None:
+            doctor.consultation_commission_percent = request.consultation_commission_percent
         spec = request.specialization or request.specialty
         if spec:
             doctor.specialization = spec
@@ -469,6 +547,8 @@ async def update_staff_doctor_fee(
             doctor.visiting_hours = request.visiting_hours
         if request.is_available_for_booking is not None:
             doctor.is_available_for_booking = request.is_available_for_booking
+        if request.avatar_url:
+            doctor.avatar_url = request.avatar_url
 
     await db.commit()
     await db.refresh(staff)
@@ -487,6 +567,7 @@ async def update_staff_doctor_fee(
         is_active=staff.is_active,
         created_at=staff.created_at,
         doctor_id=doctor.id,
+        avatar_url=staff.user.avatar_url,
         specialization=doctor.specialization,
         specialty=doctor.specialization,
         qualifications=doctor.qualifications,
@@ -496,5 +577,41 @@ async def update_staff_doctor_fee(
         visiting_hours=doctor.visiting_hours,
         consultation_fee=float(doctor.consultation_fee),
         follow_up_fee=float(doctor.follow_up_fee),
+        lab_commission_percent=float(doctor.lab_commission_percent or 0.0),
+        consultation_commission_percent=float(doctor.consultation_commission_percent or 0.0),
         is_available_for_booking=doctor.is_available_for_booking
     )
+
+
+@router.post("/staff/avatar")
+async def upload_staff_avatar(
+    file: UploadFile = File(...),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, SystemRole.SUPER_ADMIN])),
+):
+    """
+    Uploads a staff / doctor / nurse profile photo to /app/uploads/avatars (as the
+    non-root appuser) and returns a clean relative URL (/uploads/avatars/<filename>).
+    Raw Base64 is never stored; the caller persists the returned avatar_url.
+    """
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded avatar file is empty")
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported avatar format. Please use PNG, JPG, or WEBP.",
+        )
+
+    backend_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    )
+    upload_dir = os.path.join(backend_root, "uploads", "avatars")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    filename = f"staff_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(upload_dir, filename), "wb") as handle:
+        handle.write(content)
+
+    return {"avatar_url": f"/uploads/avatars/{filename}"}

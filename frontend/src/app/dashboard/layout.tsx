@@ -4,23 +4,25 @@ import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useSidebar } from "@/lib/sidebar-context";
+import { useThemeCustomizer } from "@/context/ThemeCustomizerContext";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const { user, token, isLoading, isHydrated } = useAuth();
   const { isPinned } = useSidebar();
+  const { prefs } = useThemeCustomizer();
   const router = useRouter();
 
   useEffect(() => {
-    // Only redirect if hydration is complete and no credentials exist in state or storage
     if (!isLoading && isHydrated) {
       const storedToken =
         typeof window !== "undefined"
           ? (localStorage.getItem("access_token") || localStorage.getItem("token"))
           : null;
       if (!user && !token && !storedToken) {
-        router.push("/login");
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+        router.push(`/login?redirect=${redirect}`);
       }
     }
   }, [user, token, isLoading, isHydrated, router]);
@@ -40,13 +42,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return null;
   }
 
+  const desktopPadClass =
+    prefs.sidebarType === "horizontal"
+      ? "lg:ps-0"
+      : prefs.sidebarType === "default" || isPinned
+      ? "lg:ps-64"
+      : "lg:ps-[72px]";
+
   return (
-    <div className="flex min-h-screen bg-slate-50 overflow-x-hidden">
+    <div className={`flex min-h-screen bg-[#F4F7FB] overflow-x-hidden ${prefs.sidebarType === "horizontal" ? "lg:flex-col" : ""}`}>
       <Sidebar />
       <div
-        className={`flex-1 flex flex-col min-w-0 overflow-x-hidden transition-all duration-200 ease-out ${
-          isPinned ? "lg:pl-64" : "lg:pl-[72px]"
-        }`}
+        className={`flex-1 flex flex-col min-w-0 overflow-x-hidden transition-all duration-200 ease-out ${desktopPadClass}`}
       >
         <Navbar />
         <main className="flex-1 p-3 sm:p-6 overflow-y-auto">

@@ -53,11 +53,13 @@ export interface InvoiceModalData {
   due_amount_bdt: number;
   payment_status: string;
   payment_method?: string;
+  transaction_ref?: string;
   confirmed_by_name?: string;
   issue_date?: string;
   created_at: string;
   paid_at?: string;
   notes?: string;
+  change_returned?: number;
   line_items?: LineItem[];
 }
 
@@ -88,7 +90,17 @@ export function InvoiceReceiptModal({
   const activeAddress = clinicAddress || settings?.address || "Hospital Central Road, Dhaka, Bangladesh";
   const activeHotline = clinicPhone || settings?.emergency_hotline || "+880 1800 000000";
 
-  const isPaid = Number(invoice.due_amount_bdt) <= 0 || invoice.payment_status?.toUpperCase() === "PAID";
+  const totalAmount = Number(invoice.amount_bdt || 0);
+  const paidAmount = Number(invoice.paid_amount_bdt || 0);
+  const dueAmount = Number(
+    invoice.due_amount_bdt !== undefined && invoice.due_amount_bdt !== null
+      ? invoice.due_amount_bdt
+      : Math.max(0, totalAmount - paidAmount)
+  );
+  const isPaid = dueAmount <= 0 || invoice.payment_status?.toUpperCase() === "PAID";
+  const isPartial = !isPaid && paidAmount > 0;
+  const changeReturned = Number(invoice.change_returned || 0);
+
   const lineItems: LineItem[] = invoice.line_items && invoice.line_items.length > 0
     ? invoice.line_items
     : [
@@ -157,10 +169,12 @@ export function InvoiceReceiptModal({
                   className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
                     isPaid
                       ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                      : isPartial
+                      ? "bg-amber-50 text-amber-700 border border-amber-200"
                       : "bg-rose-50 text-rose-700 border border-rose-200"
                   }`}
                 >
-                  {isPaid ? "Paid" : "Due"}
+                  {isPaid ? "Paid" : isPartial ? "Partially Paid" : "Due"}
                 </span>
               </div>
               <p className="text-[11px] text-slate-500">
@@ -273,6 +287,12 @@ export function InvoiceReceiptModal({
                     <span className="text-slate-500">Payment Channel:</span>
                     <span className="font-semibold text-slate-900">{invoice.payment_method || "Pending Settlement"}</span>
                   </div>
+                  {invoice.transaction_ref && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Gateway TXN ID:</span>
+                      <span className="font-mono font-bold text-emerald-700">{invoice.transaction_ref}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -299,7 +319,7 @@ export function InvoiceReceiptModal({
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {lineItems.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/60">
+                        <tr key={idx} className="interactive-row transition-colors duration-150">
                           <td className="py-3 px-3 text-center text-slate-400 font-semibold">{idx + 1}</td>
                           <td className="py-3 px-3">
                             <div className="font-bold text-slate-900">{item.service}</div>
@@ -339,29 +359,37 @@ export function InvoiceReceiptModal({
                   )}
                 </div>
 
-                <div className="w-full sm:w-64 space-y-1 text-xs">
+                <div className="w-full sm:w-64 space-y-1.5 text-xs">
                   <div className="flex justify-between">
                     <span className="text-slate-500">Subtotal / Total:</span>
                     <span className="font-mono font-bold text-slate-900">
-                      ৳{Number(invoice.amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ৳{totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between text-emerald-700 font-semibold">
                     <span>Amount Paid:</span>
                     <span className="font-mono">
-                      ৳{Number(invoice.paid_amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ৳{paidAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
+                  {changeReturned > 0 && (
+                    <div className="flex justify-between text-blue-700 font-medium">
+                      <span>Change Returned:</span>
+                      <span className="font-mono font-semibold">
+                        ৳{changeReturned.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-1 border-t border-slate-200 text-sm font-bold">
-                    <span className={invoice.due_amount_bdt > 0 ? "text-rose-600" : "text-emerald-700"}>
+                    <span className={dueAmount > 0 ? "text-rose-600" : "text-emerald-700"}>
                       Outstanding Due:
                     </span>
                     <span
                       className={`font-mono ${
-                        invoice.due_amount_bdt > 0 ? "text-rose-600" : "text-emerald-700"
+                        dueAmount > 0 ? "text-rose-600" : "text-emerald-700"
                       }`}
                     >
-                      ৳{Number(invoice.due_amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ৳{dueAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                 </div>
@@ -413,6 +441,15 @@ export function InvoiceReceiptModal({
                         </span>
                         <span className="text-[10px] text-slate-600 mt-0.5">
                           Method: {invoice.payment_method || "Cash Counter"}
+                        </span>
+                      </div>
+                    ) : isPartial ? (
+                      <div className="inline-flex flex-col items-start sm:items-end">
+                        <span className="border-2 border-amber-600 bg-amber-50 text-amber-800 font-black text-xs tracking-wider px-3.5 py-1 rounded-lg uppercase shadow-2xs">
+                          ⚡ PARTIAL PAYMENT RECEIPT
+                        </span>
+                        <span className="text-[10px] text-amber-800 font-bold mt-0.5 font-mono">
+                          Remaining Due: ৳{dueAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                         </span>
                       </div>
                     ) : (
@@ -479,6 +516,12 @@ export function InvoiceReceiptModal({
                     <span className="text-slate-500">Payment Mode:</span>
                     <span className="font-semibold text-slate-900">{invoice.payment_method || "Pending Settlement"}</span>
                   </div>
+                  {invoice.transaction_ref && (
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Transaction ID:</span>
+                      <span className="font-mono font-bold text-emerald-800">{invoice.transaction_ref}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -497,7 +540,7 @@ export function InvoiceReceiptModal({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {lineItems.map((item, idx) => (
-                      <tr key={idx}>
+                      <tr key={idx} className="interactive-row transition-colors duration-150">
                         <td className="py-2.5 px-3 text-center font-bold text-slate-500">{idx + 1}</td>
                         <td className="py-2.5 px-3">
                           <div className="font-bold text-slate-900">{item.service}</div>
@@ -525,25 +568,33 @@ export function InvoiceReceiptModal({
                   Healthcare Protocol. For refunds or clarifications, present this original money receipt within 7 days.
                 </div>
 
-                <div className="w-64 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1">
+                <div className="w-64 bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs space-y-1.5">
                   <div className="flex justify-between">
                     <span className="text-slate-500">Total Billed:</span>
                     <span className="font-mono font-bold text-slate-900">
-                      ৳{Number(invoice.amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      ৳{totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between text-emerald-700 font-semibold">
                     <span>Amount Paid:</span>
-                    <span className="font-mono">
-                      ৳{Number(invoice.paid_amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    <span className="font-mono font-bold">
+                      ৳{paidAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
+                  {changeReturned > 0 && (
+                    <div className="flex justify-between text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200 text-[11px]">
+                      <span>Change Returned:</span>
+                      <span className="font-mono font-bold">
+                        ৳{changeReturned.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between pt-1 border-t border-slate-200 font-bold text-sm">
-                    <span className={invoice.due_amount_bdt > 0 ? "text-rose-600" : "text-emerald-700"}>
+                    <span className={dueAmount > 0 ? "text-rose-600" : "text-emerald-700"}>
                       Balance Due:
                     </span>
-                    <span className={`font-mono ${invoice.due_amount_bdt > 0 ? "text-rose-600" : "text-emerald-700"}`}>
-                      ৳{Number(invoice.due_amount_bdt).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                    <span className={`font-mono ${dueAmount > 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                      ৳{dueAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
                     </span>
                   </div>
                 </div>
@@ -563,8 +614,34 @@ export function InvoiceReceiptModal({
                 </div>
 
                 <div>
-                  <div className="w-16 h-16 rounded-full border-2 border-dashed border-emerald-600 mx-auto flex items-center justify-center text-[9px] font-black text-emerald-700 uppercase -rotate-12 mb-1">
-                    ACCOUNTS<br />PAID PROOF
+                  <div
+                    className={`w-16 h-16 rounded-full border-2 border-dashed mx-auto flex items-center justify-center text-[9px] font-black uppercase -rotate-12 mb-1 ${
+                      isPaid
+                        ? "border-emerald-600 text-emerald-700"
+                        : isPartial
+                        ? "border-amber-600 text-amber-700"
+                        : "border-rose-600 text-rose-700"
+                    }`}
+                  >
+                    {isPaid ? (
+                      <>
+                        ACCOUNTS
+                        <br />
+                        PAID PROOF
+                      </>
+                    ) : isPartial ? (
+                      <>
+                        PARTIAL
+                        <br />
+                        PAYMENT
+                      </>
+                    ) : (
+                      <>
+                        ACCOUNTS
+                        <br />
+                        DUE BILL
+                      </>
+                    )}
                   </div>
                   <div className="font-bold text-slate-900 text-[11px]">Official Accounts Stamp</div>
                 </div>

@@ -10,6 +10,7 @@ import { useBranding } from "@/lib/branding-context";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { BackButton } from "@/components/ui/back-button";
 import { resolveImageUrl } from "@/lib/utils";
+import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
 import {
   FlaskConical,
   Search,
@@ -81,6 +82,8 @@ export default function LabFacilitiesPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdInvoiceSlip, setCreatedInvoiceSlip] = useState<any | null>(null);
+  const [labPaymentMode, setLabPaymentMode] = useState<"ONLINE" | "CASH" | "COUNTER">("ONLINE");
+  const [isLabSandboxOpen, setIsLabSandboxOpen] = useState(false);
 
   // Staff patient selection state
   const [selectedPatientId, setSelectedPatientId] = useState("");
@@ -194,6 +197,29 @@ export default function LabFacilitiesPage() {
       }
     }
 
+    if (labPaymentMode === "CASH") {
+      await submitLabOrder({
+        payment_method: "Cash",
+        transaction_ref: `CASH-${Date.now().toString().slice(-6)}`,
+        paid_amount: grandTotalBdt,
+      });
+      return;
+    }
+
+    if (labPaymentMode === "ONLINE" && grandTotalBdt > 0) {
+      setErrorMsg(null);
+      setIsLabSandboxOpen(true);
+      return;
+    }
+
+    await submitLabOrder();
+  };
+
+  const submitLabOrder = async (sandboxPayment?: {
+    payment_method: string;
+    transaction_ref: string;
+    paid_amount: number;
+  }) => {
     setIsSubmitting(true);
     setErrorMsg(null);
 
@@ -201,6 +227,13 @@ export default function LabFacilitiesPage() {
       const payload: any = {
         test_ids: selectedTestIds,
       };
+
+      if (sandboxPayment) {
+        payload.payment_method = sandboxPayment.payment_method;
+        payload.transaction_ref = sandboxPayment.transaction_ref;
+        payload.payment_status = "Paid";
+        payload.paid_amount = sandboxPayment.paid_amount;
+      }
 
       if (isStaff) {
         if (isWalkIn) {
@@ -221,6 +254,7 @@ export default function LabFacilitiesPage() {
     } catch (err: any) {
       console.error("Failed to generate lab order", err);
       setErrorMsg(err.message || "Could not generate invoice. Please try again.");
+      throw err;
     } finally {
       setIsSubmitting(false);
     }
@@ -349,10 +383,10 @@ export default function LabFacilitiesPage() {
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition border flex items-center gap-1.5 ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-150 cursor-pointer border flex items-center gap-1.5 active:scale-[0.99] ${
                     isSelected
-                      ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                      ? "btn-brand-primary bg-emerald-600 text-white border-emerald-600 shadow-sm hover:brightness-110"
+                      : "btn-brand-secondary bg-white text-slate-700 border-slate-200 hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)]"
                   }`}
                 >
                   <span>{cat}</span>
@@ -426,12 +460,12 @@ export default function LabFacilitiesPage() {
                   <div
                     key={test.id}
                     onClick={() => toggleTestSelection(test.id)}
-                    className={`rounded-2xl p-5 shadow-xs transition-all flex flex-col justify-between group relative ${
+                    className={`rounded-2xl p-5 shadow-xs transition-all duration-200 flex flex-col justify-between group relative ${
                       canBook ? "cursor-pointer select-none" : ""
                     } ${
                       isSelected
-                        ? "bg-emerald-50/40 border-2 border-emerald-600 shadow-md ring-2 ring-emerald-500/20"
-                        : "bg-white border border-slate-200/90 hover:shadow-md hover:border-emerald-400"
+                        ? "bg-[var(--brand-soft-tint)]/60 border-2 border-[var(--brand-primary)] shadow-md ring-2 ring-[var(--brand-primary)]/20 -translate-y-0.5"
+                        : "interactive-card bg-white border border-slate-200/90"
                     }`}
                   >
                     <div>
@@ -529,7 +563,7 @@ export default function LabFacilitiesPage() {
             {settings?.emergency_hotline && (
               <a
                 href={`tel:${settings.emergency_hotline}`}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 font-semibold text-xs flex items-center gap-2 shadow-2xs transition"
+                className="btn-brand-secondary px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] text-slate-800 font-semibold text-xs flex items-center gap-2 shadow-2xs transition-all duration-150 cursor-pointer"
               >
                 <PhoneCall className="w-4 h-4 text-emerald-600" />
                 <span>Hotline: {settings.emergency_hotline}</span>
@@ -537,7 +571,7 @@ export default function LabFacilitiesPage() {
             )}
             <Link
               href="/dashboard/appointments/book"
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs flex items-center gap-2 shadow-xs transition"
+              className="btn-brand-primary px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-semibold text-xs flex items-center gap-2 shadow-xs hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer"
             >
               <Calendar className="w-4 h-4" />
               <span>Book Doctor Consultation</span>
@@ -695,6 +729,43 @@ export default function LabFacilitiesPage() {
             </div>
           )}
 
+          {/* Payment Mode Selector */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setLabPaymentMode("ONLINE")}
+              className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                labPaymentMode === "ONLINE"
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                  : "bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500"
+              }`}
+            >
+              Pay Online (bKash / Nagad / SSLCommerz / Card)
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabPaymentMode("CASH")}
+              className={`px-3 py-1.5 rounded-xl font-bold border transition ${
+                labPaymentMode === "CASH"
+                  ? "bg-emerald-600 text-white border-emerald-500 shadow-xs"
+                  : "bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500"
+              }`}
+            >
+              Cash
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabPaymentMode("COUNTER")}
+              className={`px-3 py-1.5 rounded-xl font-semibold border transition ${
+                labPaymentMode === "COUNTER"
+                  ? "bg-amber-600 text-white border-amber-500 shadow-xs"
+                  : "bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500"
+              }`}
+            >
+              Create Due Invoice (Pay at Counter)
+            </button>
+          </div>
+
           {/* Action Row */}
           <div className="flex items-center justify-between gap-3 pt-1">
             <button
@@ -713,7 +784,15 @@ export default function LabFacilitiesPage() {
               className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl text-xs sm:text-sm flex items-center gap-2 shadow-lg shadow-emerald-950 transition cursor-pointer"
             >
               <Receipt className="w-4 h-4" />
-              <span>{isSubmitting ? "Generating Invoice..." : "Submit & Create Due Invoice"}</span>
+              <span>
+                {isSubmitting
+                  ? "Processing..."
+                  : labPaymentMode === "CASH"
+                  ? `Confirm Cash Payment (৳${grandTotalBdt.toLocaleString()}) & Book Lab Tests`
+                  : labPaymentMode === "ONLINE" && grandTotalBdt > 0
+                  ? `Pay ৳${grandTotalBdt.toLocaleString()} & Book Lab Tests`
+                  : "Submit & Create Due Invoice"}
+              </span>
             </button>
           </div>
         </div>
@@ -764,9 +843,16 @@ export default function LabFacilitiesPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-extrabold text-xs uppercase tracking-wider">
-                    ⚠ Payment Status: DUE
-                  </span>
+                  {createdInvoiceSlip.payment_status === "Paid" ? (
+                    <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 font-extrabold text-xs uppercase tracking-wider">
+                      ✓ PAID ({createdInvoiceSlip.payment_method || "Online"})
+                      {createdInvoiceSlip.transaction_ref ? ` • ${createdInvoiceSlip.transaction_ref}` : ""}
+                    </span>
+                  ) : (
+                    <span className="px-3 py-1 rounded-full bg-rose-100 text-rose-800 border border-rose-300 font-extrabold text-xs uppercase tracking-wider">
+                      ⚠ Payment Status: DUE
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -810,7 +896,7 @@ export default function LabFacilitiesPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {createdInvoiceSlip.itemized_tests?.map((it: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-slate-50">
+                        <tr key={idx} className="interactive-row transition-colors duration-150">
                           <td className="py-2.5 px-3 font-mono font-bold text-emerald-700">{it.test_code}</td>
                           <td className="py-2.5 px-3 font-semibold text-slate-900">{it.test_name}</td>
                           <td className="py-2.5 px-3">
@@ -859,9 +945,9 @@ export default function LabFacilitiesPage() {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition"
+                className="btn-brand-secondary px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-all duration-150 cursor-pointer"
               >
-                <Printer className="w-4 h-4 text-slate-600" />
+                <Printer className="w-4 h-4" />
                 <span>Print Invoice Slip</span>
               </button>
 
@@ -873,7 +959,7 @@ export default function LabFacilitiesPage() {
                       setCreatedInvoiceSlip(null);
                       router.push("/dashboard/accounts");
                     }}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                    className="btn-brand-primary px-4 py-2 bg-slate-900 hover:brightness-110 hover:shadow-md active:scale-[0.99] text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-all duration-150 cursor-pointer"
                   >
                     <Receipt className="w-4 h-4 text-emerald-400" />
                     <span>Go to Accounts Counter</span>
@@ -885,7 +971,7 @@ export default function LabFacilitiesPage() {
                       setCreatedInvoiceSlip(null);
                       router.push("/patient/bills");
                     }}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition"
+                    className="btn-brand-primary px-4 py-2 bg-slate-900 hover:brightness-110 hover:shadow-md active:scale-[0.99] text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-all duration-150 cursor-pointer"
                   >
                     <FileText className="w-4 h-4 text-emerald-400" />
                     <span>View in My Bills</span>
@@ -895,7 +981,7 @@ export default function LabFacilitiesPage() {
                 <button
                   type="button"
                   onClick={() => setCreatedInvoiceSlip(null)}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition"
+                  className="btn-brand-primary px-4 py-2 bg-emerald-600 hover:brightness-110 hover:shadow-md active:scale-[0.99] text-white text-xs font-semibold rounded-xl transition-all duration-150 cursor-pointer"
                 >
                   Done
                 </button>
@@ -915,10 +1001,24 @@ export default function LabFacilitiesPage() {
             <Link href="/" className="hover:text-emerald-400 transition">Home</Link>
             <Link href="/specialties" className="hover:text-emerald-400 transition">Specialties</Link>
             <Link href="/nurses" className="hover:text-emerald-400 transition">Home Care Nurses</Link>
-            <Link href="/login" className="hover:text-emerald-400 transition">Staff Sign In</Link>
+            {/* Temporary testing login link */}
+            <Link href="/login" className="hover:text-emerald-400 underline underline-offset-4 transition">Staff / Admin Sign In</Link>
           </div>
         </div>
       </footer>
+
+      <PaymentSandboxModal
+        isOpen={isLabSandboxOpen}
+        onClose={() => setIsLabSandboxOpen(false)}
+        amount={grandTotalBdt}
+        title="Diagnostic Lab Test Booking"
+        referenceLabel={`${selectedTests.length} Test(s) Selected`}
+        defaultMethod="bkash"
+        onSuccess={async (res) => {
+          setIsLabSandboxOpen(false);
+          await submitLabOrder(res);
+        }}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
 import {
   FlaskConical,
   PlusCircle,
@@ -107,6 +108,7 @@ const SAMPLE_TYPE_PRESETS = [
 
 export default function AdminLabTestsPage() {
   const queryClient = useQueryClient();
+  const { openPatientProfile, openDoctorProfile } = useProfilePreview();
 
   // Active Segmented Tab
   const [activeTab, setActiveTab] = useState<"CATALOG" | "ORDERS">("CATALOG");
@@ -694,8 +696,8 @@ export default function AdminLabTestsPage() {
               <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                 <table className="min-w-[850px] w-full text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Test Code</th>
+                    <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Test Code</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Investigation / Test Name</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Department</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Sample Type</th>
@@ -707,7 +709,7 @@ export default function AdminLabTestsPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredTests.map((test) => (
-                      <tr key={test.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={test.id} className="interactive-row transition-colors duration-150">
                         {/* Code */}
                         <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                           <div className="flex items-center gap-1.5">
@@ -871,8 +873,8 @@ export default function AdminLabTestsPage() {
               <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
                 <table className="min-w-[950px] w-full text-left text-sm">
                   <thead>
-                    <tr className="bg-slate-50/80 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Order ID</th>
+                    <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Order ID</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Patient (EMR)</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Investigation Test</th>
                       <th className="py-3.5 px-4 whitespace-nowrap">Ordered By</th>
@@ -887,7 +889,7 @@ export default function AdminLabTestsPage() {
                       const isProcessing = report.status === "Processing";
 
                       return (
-                        <tr key={report.id} className="hover:bg-slate-50/80 transition-colors">
+                        <tr key={report.id} className="interactive-row transition-colors duration-150">
                           {/* Order ID */}
                           <td className="py-3.5 px-4 sticky left-0 bg-white z-10 shadow-xs">
                             <span className="font-mono font-bold text-slate-900 text-xs bg-slate-100 px-2 py-1 rounded-md border border-slate-200">
@@ -897,16 +899,32 @@ export default function AdminLabTestsPage() {
 
                           {/* Patient Details with clickable link to EMR */}
                           <td className="py-3.5 px-4">
-                            <Link
-                              href={`/dashboard/patients?search=${encodeURIComponent(report.patient_mrn || report.patient_name)}`}
-                              className="font-bold text-slate-900 hover:text-emerald-600 transition flex items-center gap-1 group"
-                              title="Open Patient EMR"
+                            <button
+                              onClick={() =>
+                                openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                                  name: report.patient_name,
+                                  mrn: report.patient_mrn,
+                                  phone: report.patient_phone,
+                                })
+                              }
+                              className="clickable-trigger font-bold text-slate-900 flex items-center gap-1 group text-left cursor-pointer"
+                              title="Open Patient Profile"
                             >
                               <span>{report.patient_name}</span>
-                              <ExternalLink className="w-3 h-3 text-slate-400 group-hover:text-emerald-600 transition" />
-                            </Link>
+                            </button>
                             <div className="text-xs text-slate-500 font-mono flex items-center gap-1.5 mt-0.5">
-                              <span className="text-emerald-700 font-medium">MRN: {report.patient_mrn || "N/A"}</span>
+                              <button
+                                onClick={() =>
+                                  openPatientProfile(report.patient_id ?? report.patient_mrn ?? report.patient_name, {
+                                    name: report.patient_name,
+                                    mrn: report.patient_mrn,
+                                    phone: report.patient_phone,
+                                  })
+                                }
+                                className="clickable-trigger text-emerald-700 font-medium cursor-pointer"
+                              >
+                                MRN: {report.patient_mrn || "N/A"}
+                              </button>
                               {report.patient_phone && <span>• {report.patient_phone}</span>}
                             </div>
                           </td>
@@ -921,7 +939,17 @@ export default function AdminLabTestsPage() {
 
                           {/* Ordered By Doctor */}
                           <td className="py-3.5 px-4 text-xs text-slate-600">
-                            <div className="font-medium text-slate-800">{report.ordered_by_doctor || "Physician"}</div>
+                            <button
+                              onClick={() =>
+                                openDoctorProfile(report.ordered_by_doctor || "", {
+                                  name: report.ordered_by_doctor,
+                                })
+                              }
+                              className="clickable-trigger font-medium text-slate-800 text-left cursor-pointer"
+                              title="Open Doctor Profile"
+                            >
+                              {report.ordered_by_doctor || "Physician"}
+                            </button>
                           </td>
 
                           {/* Fee & Billing Link */}

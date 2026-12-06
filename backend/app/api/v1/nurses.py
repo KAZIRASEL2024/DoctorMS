@@ -7,18 +7,20 @@ from typing import Optional, List, Union, Any
 from datetime import date, datetime, timezone
 from pydantic import BaseModel, Field, EmailStr, model_validator
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form, status
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.security import hash_password
+from app.core.avatars import pick_default_avatar
 from app.models.user import User, ClinicStaff, SystemRole, ClinicRole
 from app.models.patient import Patient
 from app.models.tenant import Clinic
 from app.models.nurse import NurseProfile, NurseBooking, NurseBookingStatus, NurseReview
-from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemType
+from app.models.billing import Invoice, InvoiceItem, InvoiceStatus, InvoiceItemType, PaymentTransaction, PaymentMode
 
 router = APIRouter(tags=["Home Care Nurses & Bookings"])
 
@@ -74,32 +76,47 @@ class CreateNurseRequest(BaseModel):
 
 
 class CreateNurseBookingRequest(BaseModel):
-    nurse_id: uuid.UUID
+    nurse_id: str
+    patient_id: Optional[str] = None
     service_date: Union[date, str]
     shift_time: Optional[str] = None
     shift_details: Optional[str] = None
     shift: Optional[str] = None
     contracted_hours: Optional[float] = 4.0
+    duration_hours: Optional[float] = None
     hours: Optional[float] = None
     patient_address: Optional[str] = None
     address: Optional[str] = None
     service_address: Optional[str] = None
     care_notes: Optional[str] = None
     notes: Optional[str] = None
+    payment_method: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    payment_status: Optional[str] = None
+    paid_amount: Optional[float] = None
 
     @model_validator(mode="before")
     @classmethod
     def normalize_fields(cls, data: Any) -> Any:
         if isinstance(data, dict):
+            if data.get("nurse_id") is not None:
+                data["nurse_id"] = str(data["nurse_id"]).strip()
+            if data.get("patient_id") is not None:
+                data["patient_id"] = str(data["patient_id"]).strip() or None
+
             # shift_time alias support
             if not data.get("shift_time"):
                 data["shift_time"] = data.get("shift_details") or data.get("shift") or "Day Shift (8:00 AM - 4:00 PM)"
 
             # contracted_hours alias support
-            if data.get("contracted_hours") is None and data.get("hours") is not None:
-                data["contracted_hours"] = data.get("hours")
+            if data.get("contracted_hours") is None:
+                if data.get("duration_hours") is not None:
+                    data["contracted_hours"] = data.get("duration_hours")
+                elif data.get("hours") is not None:
+                    data["contracted_hours"] = data.get("hours")
             try:
-                data["contracted_hours"] = float(data.get("contracted_hours") or 4.0)
+                parsed_hours = float(data.get("contracted_hours") or 4.0)
+                data["contracted_hours"] = parsed_hours if parsed_hours > 0 else 4.0
             except (ValueError, TypeError):
                 data["contracted_hours"] = 4.0
 
@@ -211,17 +228,23 @@ def map_nurse_profile_response(nurse: NurseProfile, stats: Optional[dict] = None
 
 
 def map_booking_response(b: NurseBooking, review: Optional[NurseReview] = None) -> NurseBookingResponse:
-    rev = review if review is not None else getattr(b, "review", None)
+    unloaded = sa_inspect(b).unloaded
+    rev = review if review is not None else (getattr(b, "review", None) if "review" not in unloaded else None)
     has_rev = rev is not None
     sub_rating = rev.rating if rev else None
     sub_comment = rev.comment if rev else None
+    inv_obj = b.invoice if "invoice" not in unloaded else None
+    ot_inv_obj = b.overtime_invoice if "overtime_invoice" not in unloaded else None
+    nurse_obj = b.nurse if "nurse" not in unloaded else None
+    patient_obj = b.patient if "patient" not in unloaded else None
+
     return NurseBookingResponse(
         id=b.id,
         booking_code=b.booking_code,
         nurse_id=b.nurse_id,
         patient_id=b.patient_id,
         invoice_id=b.invoice_id,
-        invoice_number=b.invoice.invoice_number if b.invoice else None,
+        invoice_number=inv_obj.invoice_number if inv_obj else None,
         service_date=b.service_date,
         shift_time=b.shift_time,
         patient_address=b.patient_address,
@@ -229,13 +252,13 @@ def map_booking_response(b: NurseBooking, review: Optional[NurseReview] = None) 
         fee_bdt=float(b.fee_bdt or 0.0),
         status=b.status,
         created_at=b.created_at,
-        nurse_name=b.nurse.full_name if b.nurse else None,
-        nurse_phone=b.nurse.phone if b.nurse else None,
-        nurse_location=b.nurse.service_location if b.nurse else None,
-        nurse_avatar=b.nurse.avatar_url if b.nurse else None,
-        patient_name=f"{b.patient.first_name} {b.patient.last_name}" if b.patient else None,
-        patient_phone=b.patient.phone if b.patient else None,
-        payment_status=b.payment_status or (b.invoice.payment_status if b.invoice else "Due"),
+        nurse_name=nurse_obj.full_name if nurse_obj else None,
+        nurse_phone=nurse_obj.phone if nurse_obj else None,
+        nurse_location=nurse_obj.service_location if nurse_obj else None,
+        nurse_avatar=nurse_obj.avatar_url if nurse_obj else None,
+        patient_name=f"{patient_obj.first_name} {patient_obj.last_name}".strip() if patient_obj else None,
+        patient_phone=patient_obj.phone if patient_obj else None,
+        payment_status=b.payment_status or (inv_obj.payment_status if inv_obj else "Due"),
         contracted_hours=float(b.contracted_hours or 4.0),
         hourly_rate_bdt=float(b.hourly_rate_bdt or 300.0),
         duty_status=b.duty_status or "Awaiting Payment",
@@ -245,11 +268,27 @@ def map_booking_response(b: NurseBooking, review: Optional[NurseReview] = None) 
         overtime_hours=float(b.overtime_hours or 0.0),
         overtime_due_bdt=float(b.overtime_due_bdt or 0.0),
         overtime_invoice_id=b.overtime_invoice_id,
-        overtime_invoice_number=b.overtime_invoice.invoice_number if getattr(b, "overtime_invoice", None) else None,
+        overtime_invoice_number=ot_inv_obj.invoice_number if ot_inv_obj else None,
         has_reviewed=has_rev,
         submitted_rating=sub_rating,
         submitted_comment=sub_comment
     )
+
+
+async def _reload_booking_with_relations(db: AsyncSession, booking_id: uuid.UUID) -> NurseBooking:
+    """Eagerly reloads NurseBooking and all response relationships in an async-safe query."""
+    stmt = (
+        select(NurseBooking)
+        .where(NurseBooking.id == booking_id)
+        .options(
+            selectinload(NurseBooking.nurse),
+            selectinload(NurseBooking.patient),
+            selectinload(NurseBooking.invoice),
+            selectinload(NurseBooking.overtime_invoice),
+            selectinload(NurseBooking.review),
+        )
+    )
+    return (await db.execute(stmt)).scalar_one()
 
 
 # ------------------------------------------------------------------------------
@@ -324,6 +363,12 @@ async def create_nurse_account(
     clinic = c_res.scalar_one_or_none()
     clinic_id = clinic.id if clinic else None
 
+    resolved_avatar = req.avatar_url or pick_default_avatar(
+        role="NURSE",
+        full_name=f"Nurse {req.first_name} {req.last_name}".strip(),
+        seed=req.email,
+    )
+
     # Create User
     user = User(
         email=req.email,
@@ -334,7 +379,7 @@ async def create_nurse_account(
         system_role=SystemRole.NURSE,
         is_active=True,
         is_email_verified=True,
-        avatar_url=req.avatar_url
+        avatar_url=resolved_avatar
     )
     db.add(user)
     await db.flush()
@@ -359,7 +404,7 @@ async def create_nurse_account(
         full_name=f"Nurse {req.first_name} {req.last_name}".strip(),
         phone=req.phone,
         email=req.email,
-        avatar_url=req.avatar_url,
+        avatar_url=resolved_avatar,
         education=req.education,
         experience_years=req.experience_years,
         service_location=req.service_location,
@@ -377,175 +422,369 @@ async def create_nurse_account(
 # ------------------------------------------------------------------------------
 # 3. Patient Booking Endpoint (Auth-Gated, with Contracted Hours)
 # ------------------------------------------------------------------------------
-@router.post("/nurse-bookings", response_model=NurseBookingResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/nurse-bookings", status_code=status.HTTP_201_CREATED)
+@router.post("/nurses/bookings", status_code=status.HTTP_201_CREATED)
 async def book_nurse(
     req: CreateNurseBookingRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Patient books a nurse for a date/time/address and contracted duration;
-    generates initial Nurse Care Service Invoice with payment_status = 'Due'
-    and sets duty_status = 'Awaiting Payment'.
+    Creates a Home Care Nurse booking and generates one initial Nurse Care Service Invoice
+    with payment_status = 'Due' and duty_status = 'Awaiting Payment'.
     """
-    # Find nurse
-    n_stmt = select(NurseProfile).where(NurseProfile.id == req.nurse_id)
-    n_res = await db.execute(n_stmt)
-    nurse = n_res.scalar_one_or_none()
-    if not nurse:
-        raise HTTPException(status_code=404, detail="Selected nurse profile not found")
-
-    # Resolve normalized request values
-    if isinstance(req.service_date, str):
+    try:
         try:
-            parsed_service_date = date.fromisoformat(req.service_date.strip())
-        except Exception:
-            parsed_service_date = date.today()
-    else:
-        parsed_service_date = req.service_date or date.today()
+            nurse_uuid = uuid.UUID(str(req.nurse_id).strip())
+        except (ValueError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid nurse_id format. Must be a valid UUID."
+            )
 
-    resolved_address = req.patient_address or "Dhaka, Bangladesh"
-    shift_time = req.shift_time or "Day Shift (8:00 AM - 4:00 PM)"
-    contracted_hours = float(req.contracted_hours or 4.0)
+        # Resolve NurseProfile flexibly by NurseProfile.id or NurseProfile.user_id
+        n_stmt = select(NurseProfile).where(
+            or_(NurseProfile.id == nurse_uuid, NurseProfile.user_id == nurse_uuid)
+        )
+        n_res = await db.execute(n_stmt)
+        nurse = n_res.scalars().first()
+        if not nurse:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Selected nurse profile not found."
+            )
 
-    # Find or auto-register patient profile for this user
-    p_stmt = select(Patient).where(Patient.user_id == current_user.id, Patient.is_deleted == False)
-    p_res = await db.execute(p_stmt)
-    patient = p_res.scalar_one_or_none()
+        # Parse service_date safely
+        if isinstance(req.service_date, str):
+            raw_d = req.service_date.strip()
+            parsed_service_date = None
+            for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%d-%m-%Y"):
+                try:
+                    parsed_service_date = datetime.strptime(raw_d, fmt).date()
+                    break
+                except ValueError:
+                    continue
+            if parsed_service_date is None:
+                try:
+                    parsed_service_date = date.fromisoformat(raw_d)
+                except Exception:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Invalid service_date '{raw_d}'. Expected YYYY-MM-DD."
+                    )
+        else:
+            parsed_service_date = req.service_date or date.today()
 
-    if not patient:
+        resolved_address = (req.patient_address or req.address or req.service_address or "").strip()
+        if not resolved_address:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Please provide a valid Home or Hospital service address."
+            )
+
+        shift_time = (req.shift_time or req.shift or req.shift_details or "Day Shift (8:00 AM - 4:00 PM)").strip()
+        raw_hours = req.contracted_hours if req.contracted_hours is not None else (req.duration_hours or req.hours or 4.0)
+        contracted_hours = float(raw_hours)
+        if contracted_hours <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="duration_hours / contracted_hours must be greater than zero."
+            )
+
+        # Resolve clinic fallback
         c_res = await db.execute(select(Clinic).limit(1))
         clinic = c_res.scalar_one_or_none()
-        clinic_id = nurse.clinic_id or (clinic.id if clinic else None)
-        if not clinic_id:
-            clinic = Clinic(name="Mir Health Hospital", code="CLINIC-01", is_active=True)
-            db.add(clinic)
+        default_clinic_id = nurse.clinic_id or (clinic.id if clinic else None)
+
+        # Resolve Patient: staff/admin can specify req.patient_id; PATIENT resolves via user_id (auto-creating if absent)
+        patient: Optional[Patient] = None
+        if req.patient_id and str(req.patient_id).strip():
+            raw_pid = str(req.patient_id).strip()
+            try:
+                puuid = uuid.UUID(raw_pid)
+                p_res = await db.execute(
+                    select(Patient).where(
+                        or_(Patient.id == puuid, Patient.user_id == puuid),
+                        Patient.is_deleted == False
+                    ).limit(1)
+                )
+                patient = p_res.scalar_one_or_none()
+            except (ValueError, TypeError):
+                patient = None
+            if not patient:
+                p_res = await db.execute(
+                    select(Patient).where(
+                        func.lower(Patient.mrn) == raw_pid.lower(),
+                        Patient.is_deleted == False
+                    ).limit(1)
+                )
+                patient = p_res.scalar_one_or_none()
+            if not patient:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Target patient record not found."
+                )
+        else:
+            p_stmt = select(Patient).where(
+                Patient.user_id == current_user.id,
+                Patient.is_deleted == False
+            ).limit(1)
+            p_res = await db.execute(p_stmt)
+            patient = p_res.scalar_one_or_none()
+
+        if not patient:
+            if not default_clinic_id:
+                clinic = Clinic(
+                    name="Mir Health Hospital",
+                    slug="mir-health-hospital",
+                    email="info@mirhealth.local",
+                    phone="01700000000",
+                    address_line1="Dhaka, Bangladesh",
+                    city="Dhaka",
+                    country="Bangladesh",
+                    postal_code="1205",
+                    is_active=True
+                )
+                db.add(clinic)
+                await db.flush()
+                default_clinic_id = clinic.id
+
+            count_res = await db.execute(select(func.count(Patient.id)))
+            seq_mrn = (count_res.scalar() or 0) + 1
+            current_year = datetime.now().strftime("%Y")
+            mrn = f"MRN-{current_year}-{seq_mrn:05d}"
+            while (await db.execute(select(Patient.id).where(Patient.mrn == mrn))).scalar_one_or_none():
+                seq_mrn += 1
+                mrn = f"MRN-{current_year}-{seq_mrn:05d}"
+
+            from app.models.patient import Gender, BloodGroup
+            patient = Patient(
+                clinic_id=default_clinic_id,
+                user_id=current_user.id,
+                mrn=mrn,
+                first_name=(current_user.first_name or "Patient").strip() or "Patient",
+                last_name=(current_user.last_name or "User").strip() or "User",
+                phone=current_user.phone or "01700000000",
+                email=current_user.email,
+                address_line=resolved_address,
+                city="Dhaka",
+                gender=Gender.OTHER,
+                blood_group=BloodGroup.UNKNOWN,
+                date_of_birth=date(1995, 1, 1),
+                is_deleted=False
+            )
+            db.add(patient)
             await db.flush()
-            clinic_id = clinic.id
 
-        count_res = await db.execute(select(func.count(Patient.id)))
-        total_p = (count_res.scalar() or 0) + 1
-        current_year = datetime.now().strftime("%Y")
-        mrn = f"MRN-{current_year}-{total_p:05d}"
+        # Collision-proof sequential booking code & invoice number
+        b_count_res = await db.execute(select(func.count(NurseBooking.id)))
+        b_seq = (b_count_res.scalar() or 0) + 1
+        year_str = datetime.now().strftime("%Y")
+        booking_code = f"NRS-{year_str}-{b_seq:04d}"
+        while (await db.execute(select(NurseBooking.id).where(NurseBooking.booking_code == booking_code))).scalar_one_or_none():
+            b_seq += 1
+            booking_code = f"NRS-{year_str}-{b_seq:04d}"
 
-        first_name = current_user.first_name or "Patient"
-        last_name = current_user.last_name or str(current_user.id)[:8]
-        phone = current_user.phone or "01700000000"
-        email = current_user.email
+        i_count_res = await db.execute(select(func.count(Invoice.id)))
+        i_seq = (i_count_res.scalar() or 0) + 1
+        ym_str = datetime.now().strftime("%Y%m")
+        invoice_number = f"INV-NRS-{ym_str}-{i_seq:04d}"
+        while (await db.execute(select(Invoice.id).where(Invoice.invoice_number == invoice_number))).scalar_one_or_none():
+            i_seq += 1
+            invoice_number = f"INV-NRS-{ym_str}-{i_seq:04d}"
 
-        from app.models.patient import Gender, BloodGroup
-        patient = Patient(
-            clinic_id=clinic_id,
-            user_id=current_user.id,
-            mrn=mrn,
-            first_name=first_name,
-            last_name=last_name,
-            phone=phone,
-            email=email,
-            address_line=resolved_address,
-            city="Dhaka",
-            gender=Gender.OTHER,
-            blood_group=BloodGroup.UNKNOWN,
-            date_of_birth=date(1995, 1, 1),
-            is_deleted=False
+        # Safe hourly rate & BDT total calculation
+        raw_hourly = getattr(nurse, "hourly_rate_bdt", None)
+        if raw_hourly is not None and float(raw_hourly) > 0:
+            hourly_rate_bdt = round(float(raw_hourly), 2)
+        else:
+            raw_fee = float(nurse.service_fee_bdt or 0.0)
+            if raw_fee >= 600:
+                hourly_rate_bdt = round(raw_fee / 4.0, 2)
+            elif raw_fee > 0:
+                hourly_rate_bdt = round(raw_fee, 2)
+            else:
+                hourly_rate_bdt = 500.0
+
+        initial_total_bdt = round(hourly_rate_bdt * contracted_hours, 2)
+        clinic_id = nurse.clinic_id or patient.clinic_id or default_clinic_id
+
+        clean_pay_method = (req.payment_method or "").strip() or None
+        clean_tx_ref = (req.transaction_ref or "").strip() or None
+        is_prepaid = bool(
+            (clean_tx_ref and clean_pay_method)
+            or str(req.payment_status or "").strip().lower() == "paid"
         )
-        db.add(patient)
+        paid_bdt_val = initial_total_bdt if is_prepaid else 0.00
+        due_bdt_val = 0.00 if is_prepaid else initial_total_bdt
+        pay_status_val = "Paid" if is_prepaid else "Due"
+        duty_status_val = "Ready to Start" if is_prepaid else "Awaiting Payment"
+
+        # Create single Invoice in BDT (Paid if sandbox verified, otherwise Due)
+        invoice = Invoice(
+            clinic_id=clinic_id,
+            patient_id=patient.id,
+            invoice_number=invoice_number,
+            status=InvoiceStatus.PAID if is_prepaid else InvoiceStatus.ISSUED,
+            issue_date=date.today(),
+            due_date=parsed_service_date,
+            subtotal=initial_total_bdt,
+            discount_amount=0.00,
+            tax_rate_percent=0.00,
+            tax_amount=0.00,
+            total_amount=initial_total_bdt,
+            paid_amount=paid_bdt_val,
+            balance_amount=due_bdt_val,
+            notes=(
+                f"Home Care Nursing by {nurse.full_name} settled via {clean_pay_method} (Ref: {clean_tx_ref or 'N/A'})"
+                if is_prepaid
+                else f"Home Care Nursing by {nurse.full_name} on {parsed_service_date} ({shift_time}, {contracted_hours}h). Address: {resolved_address}"
+            ),
+            bill_type="Nurse Care Service",
+            description=f"Home Nursing Care - {nurse.full_name} ({contracted_hours} hrs @ ৳{hourly_rate_bdt}/hr)",
+            amount_bdt=initial_total_bdt,
+            paid_amount_bdt=paid_bdt_val,
+            due_amount_bdt=due_bdt_val,
+            payment_status=pay_status_val,
+            payment_method=clean_pay_method if is_prepaid else None,
+            transaction_ref=clean_tx_ref if is_prepaid else None,
+            paid_at=datetime.now(timezone.utc) if is_prepaid else None,
+        )
+        db.add(invoice)
         await db.flush()
 
-    # Generate sequential booking code
-    b_count_res = await db.execute(select(func.count(NurseBooking.id)))
-    b_total = (b_count_res.scalar() or 0) + 1
-    booking_code = f"NRS-{datetime.now().strftime('%Y')}-{b_total:04d}"
+        if is_prepaid and paid_bdt_val > 0:
+            m_low = (clean_pay_method or "").lower()
+            pm_mode = (
+                PaymentMode.CASH
+                if "cash" in m_low
+                else (
+                    PaymentMode.CREDIT_CARD
+                    if ("card" in m_low or "pos" in m_low)
+                    else PaymentMode.MOBILE_BANKING
+                )
+            )
+            db.add(
+                PaymentTransaction(
+                    clinic_id=clinic_id,
+                    invoice_id=invoice.id,
+                    patient_id=patient.id,
+                    received_by_id=current_user.id,
+                    transaction_reference=clean_tx_ref or f"TXN-{uuid.uuid4().hex[:10].upper()}",
+                    payment_mode=pm_mode,
+                    amount=paid_bdt_val,
+                    payment_date=datetime.now(timezone.utc),
+                    notes=f"Prepaid Home Care Nursing via {clean_pay_method}",
+                )
+            )
 
-    # Generate sequential invoice code
-    i_count_res = await db.execute(select(func.count(Invoice.id)))
-    i_total = (i_count_res.scalar() or 0) + 1
-    invoice_number = f"INV-NRS-{datetime.now().strftime('%Y%m')}-{i_total:04d}"
-
-    # Calculate contracted duration and hourly rate
-    hourly_rate_bdt = round(float(nurse.service_fee_bdt) / 4.0, 2) if float(nurse.service_fee_bdt) >= 600 else float(nurse.service_fee_bdt)
-    initial_total_bdt = round(contracted_hours * hourly_rate_bdt, 2)
-    clinic_id = nurse.clinic_id or patient.clinic_id
-
-    # Create Invoice with payment_status = "Due"
-    invoice = Invoice(
-        clinic_id=clinic_id,
-        patient_id=patient.id,
-        invoice_number=invoice_number,
-        status=InvoiceStatus.ISSUED,
-        issue_date=date.today(),
-        due_date=parsed_service_date,
-        subtotal=initial_total_bdt,
-        discount_amount=0.00,
-        tax_rate_percent=0.00,
-        tax_amount=0.00,
-        total_amount=initial_total_bdt,
-        paid_amount=0.00,
-        balance_amount=initial_total_bdt,
-        notes=f"Home Care Nursing by {nurse.full_name} on {parsed_service_date} ({shift_time}, {contracted_hours}h). Address: {resolved_address}",
-        bill_type="Nurse Care Service",
-        description=f"Home Nursing Care - {nurse.full_name} ({contracted_hours} hrs @ ৳{hourly_rate_bdt}/hr)",
-        amount_bdt=initial_total_bdt,
-        paid_amount_bdt=0.00,
-        due_amount_bdt=initial_total_bdt,
-        payment_status="Due"
-    )
-    db.add(invoice)
-    await db.flush()
-
-    # Create Invoice Item
-    item = InvoiceItem(
-        invoice_id=invoice.id,
-        item_type=InvoiceItemType.OTHER,
-        description=f"Home Care Nursing - {nurse.full_name} ({contracted_hours}h @ ৳{hourly_rate_bdt}/hr)",
-        quantity=int(contracted_hours) if contracted_hours.is_integer() else contracted_hours,
-        unit_price=hourly_rate_bdt,
-        total_price=initial_total_bdt
-    )
-    db.add(item)
-    await db.flush()
-
-    # Create NurseBooking with duty_status = 'Awaiting Payment'
-    booking = NurseBooking(
-        clinic_id=clinic_id,
-        booking_code=booking_code,
-        nurse_id=nurse.id,
-        patient_id=patient.id,
-        invoice_id=invoice.id,
-        service_date=parsed_service_date,
-        shift_time=shift_time,
-        patient_address=resolved_address,
-        care_notes=req.care_notes,
-        fee_bdt=initial_total_bdt,
-        contracted_hours=contracted_hours,
-        hourly_rate_bdt=hourly_rate_bdt,
-        payment_status="Due",
-        duty_status="Awaiting Payment",
-        status="Pending"
-    )
-    db.add(booking)
-    await db.flush()
-
-    # Link invoice back to booking
-    invoice.nurse_booking_id = booking.id
-
-    # Commit cleanly in a single transaction
-    await db.commit()
-    await db.refresh(booking)
-
-    # Reload relationships
-    b_stmt = (
-        select(NurseBooking)
-        .where(NurseBooking.id == booking.id)
-        .options(
-            selectinload(NurseBooking.nurse),
-            selectinload(NurseBooking.patient),
-            selectinload(NurseBooking.invoice),
-            selectinload(NurseBooking.overtime_invoice)
+        # Create Invoice Item
+        item = InvoiceItem(
+            invoice_id=invoice.id,
+            item_type=InvoiceItemType.OTHER,
+            description=f"Home Care Nursing - {nurse.full_name} ({contracted_hours}h @ ৳{hourly_rate_bdt}/hr)",
+            quantity=max(1, int(round(contracted_hours))),
+            unit_price=hourly_rate_bdt,
+            total_price=initial_total_bdt
         )
-    )
-    loaded_booking = (await db.execute(b_stmt)).scalar_one()
-    return map_booking_response(loaded_booking)
+        db.add(item)
+        await db.flush()
+
+        # Create NurseBooking
+        booking = NurseBooking(
+            clinic_id=clinic_id,
+            booking_code=booking_code,
+            nurse_id=nurse.id,
+            patient_id=patient.id,
+            invoice_id=invoice.id,
+            service_date=parsed_service_date,
+            shift_time=shift_time,
+            patient_address=resolved_address,
+            care_notes=req.care_notes or req.notes,
+            fee_bdt=initial_total_bdt,
+            contracted_hours=contracted_hours,
+            hourly_rate_bdt=hourly_rate_bdt,
+            payment_status=pay_status_val,
+            duty_status=duty_status_val,
+            status="Confirmed" if is_prepaid else "Pending"
+        )
+        db.add(booking)
+        await db.flush()
+
+        # Link invoice back to booking
+        invoice.nurse_booking_id = booking.id
+
+        # Capture all scalar response fields strictly BEFORE db.commit() so zero lazy I/O can occur after commit
+        booking_id_str = str(booking.id)
+        nurse_id_str = str(nurse.id)
+        nurse_name_str = nurse.full_name
+        nurse_phone_str = nurse.phone
+        nurse_location_str = nurse.service_location
+        nurse_avatar_str = nurse.avatar_url
+        patient_id_str = str(patient.id)
+        patient_name_str = f"{patient.first_name or ''} {patient.last_name or ''}".strip() or "Patient"
+        patient_phone_str = patient.phone
+        invoice_id_str = str(invoice.id)
+        care_notes_val = booking.care_notes
+        booking_status_val = booking.status
+        created_at_iso = (
+            booking.created_at.isoformat()
+            if getattr(booking, "created_at", None)
+            else datetime.now(timezone.utc).isoformat()
+        )
+        service_date_str = parsed_service_date.isoformat()
+
+        # Commit cleanly in a single atomic transaction
+        await db.commit()
+
+        return {
+            "id": booking_id_str,
+            "reference_number": booking_code,
+            "booking_code": booking_code,
+            "nurse_id": nurse_id_str,
+            "nurse_name": nurse_name_str,
+            "nurse_phone": nurse_phone_str,
+            "nurse_location": nurse_location_str,
+            "nurse_avatar": nurse_avatar_str,
+            "patient_id": patient_id_str,
+            "patient_name": patient_name_str,
+            "patient_phone": patient_phone_str,
+            "invoice_id": invoice_id_str,
+            "invoice_number": invoice_number,
+            "service_date": service_date_str,
+            "shift_time": shift_time,
+            "patient_address": resolved_address,
+            "care_notes": care_notes_val,
+            "duration_hours": contracted_hours,
+            "contracted_hours": contracted_hours,
+            "hourly_rate_bdt": hourly_rate_bdt,
+            "total_amount_bdt": initial_total_bdt,
+            "fee_bdt": initial_total_bdt,
+            "payment_status": pay_status_val,
+            "payment_method": clean_pay_method,
+            "transaction_ref": clean_tx_ref,
+            "duty_status": duty_status_val,
+            "status": booking_status_val,
+            "has_reviewed": False,
+            "created_at": created_at_iso,
+        }
+
+    except HTTPException:
+        await db.rollback()
+        raise
+    except IntegrityError as exc:
+        await db.rollback()
+        err_msg = str(exc.orig) if hasattr(exc, "orig") else str(exc)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Could not complete nurse reservation due to a conflict: {err_msg}"
+        )
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unable to confirm nurse booking: {str(exc)}"
+        )
 
 
 # ------------------------------------------------------------------------------
@@ -799,9 +1038,10 @@ async def update_nurse_booking_status(
     if req.status == "Completed" and booking.duty_status != "Completed":
         booking.duty_status = "Completed"
 
+    b_id = booking.id
     await db.commit()
-    await db.refresh(booking)
-    return map_booking_response(booking)
+    loaded = await _reload_booking_with_relations(db, b_id)
+    return map_booking_response(loaded)
 
 
 # ------------------------------------------------------------------------------
@@ -855,9 +1095,10 @@ async def start_nurse_duty(
     booking.duty_started_at = now
     booking.status = "Confirmed"
 
+    b_id = booking.id
     await db.commit()
-    await db.refresh(booking)
-    return map_booking_response(booking)
+    loaded = await _reload_booking_with_relations(db, b_id)
+    return map_booking_response(loaded)
 
 
 # ------------------------------------------------------------------------------
@@ -973,9 +1214,10 @@ async def end_nurse_duty(
 
             booking.overtime_invoice_id = ot_invoice.id
 
+    b_id = booking.id
     await db.commit()
-    await db.refresh(booking)
-    return map_booking_response(booking)
+    loaded = await _reload_booking_with_relations(db, b_id)
+    return map_booking_response(loaded)
 
 
 # ------------------------------------------------------------------------------

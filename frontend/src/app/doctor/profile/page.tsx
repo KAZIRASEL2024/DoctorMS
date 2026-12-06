@@ -20,6 +20,51 @@ import {
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
 
+const PHONE_RE = /^01\d{9}$/;
+const NAME_ALPHA_RE = /[^\W\d_]/;
+const LICENSE_RE = /^[A-Za-z0-9-]+$/;
+
+function validateName(value: string, label: string): string {
+  const nonWs = value.replace(/\s/g, "");
+  if (nonWs.length < 2) return `${label} must be at least 2 non-whitespace characters`;
+  if (!NAME_ALPHA_RE.test(value)) return `${label} cannot be purely numeric or symbols; it must contain letters`;
+  return "";
+}
+
+function validatePhone(value: string): string {
+  if (!PHONE_RE.test(value.replace(/\s/g, ""))) {
+    return "Official phone must be exactly 11 digits and start with 01 (e.g., 01712345678)";
+  }
+  return "";
+}
+
+function validateSpecialization(value: string): string {
+  if (value.trim().length < 2) return "Clinical specialization must be at least 2 characters";
+  return "";
+}
+
+function validateLicense(value: string): string {
+  const v = value.trim();
+  if (v.length < 4) return "Medical license number must be at least 4 characters";
+  if (!LICENSE_RE.test(v)) return "Medical license number must be alphanumeric/hyphen format (e.g., BMDC-A-12345)";
+  return "";
+}
+
+function validateQualifications(value: string): string {
+  if (value.trim().length < 2) return "Degrees & qualifications must be at least 2 characters";
+  return "";
+}
+
+function validateFee(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "Consultation fee must be a valid positive number greater than 0";
+  return "";
+}
+
+type FieldErrors = Partial<Record<
+  "firstName" | "lastName" | "phone" | "specialization" | "licenseNumber" | "qualifications" | "consultationFee",
+  string
+>>;
+
 export default function DoctorProfilePage() {
   const { user, token } = useAuth();
 
@@ -42,6 +87,53 @@ export default function DoctorProfilePage() {
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errors, setErrors] = useState<FieldErrors>({});
+  const [touched, setTouched] = useState<Partial<Record<keyof FieldErrors, boolean>>>({});
+
+  const validators: Record<keyof FieldErrors, () => string> = {
+    firstName: () => validateName(firstName, "First name"),
+    lastName: () => validateName(lastName, "Last name"),
+    phone: () => validatePhone(phone),
+    specialization: () => validateSpecialization(specialization),
+    licenseNumber: () => validateLicense(licenseNumber),
+    qualifications: () => validateQualifications(qualifications),
+    consultationFee: () => validateFee(Number(consultationFee)),
+  };
+
+  const runFieldValidation = (field: keyof FieldErrors): string => validators[field]();
+
+  const handleBlur = (field: keyof FieldErrors) => {
+    setTouched((t) => ({ ...t, [field]: true }));
+    setErrors((e) => ({ ...e, [field]: runFieldValidation(field) }));
+  };
+
+  const handleFieldChange = (field: keyof FieldErrors, apply: () => void) => {
+    apply();
+    if (touched[field]) {
+      setErrors((e) => ({ ...e, [field]: runFieldValidation(field) }));
+    }
+  };
+
+  const validateAll = (): FieldErrors => {
+    const next: FieldErrors = {};
+    (Object.keys(validators) as (keyof FieldErrors)[]).forEach((field) => {
+      const msg = runFieldValidation(field);
+      if (msg) next[field] = msg;
+    });
+    return next;
+  };
+
+  const fieldError = (field: keyof FieldErrors) =>
+    errors[field] ? (
+      <p className="mt-1 text-xs text-rose-600 font-medium">{errors[field]}</p>
+    ) : null;
+
+  const inputClass = (field: keyof FieldErrors) =>
+    `w-full px-3 py-2 bg-slate-50 border rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 transition ${
+      errors[field]
+        ? "border-rose-400 focus:ring-rose-500 focus:bg-white"
+        : "border-slate-200 focus:ring-emerald-500 focus:bg-white"
+    }`;
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -144,12 +236,24 @@ export default function DoctorProfilePage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSaving(true);
     setSuccessMessage(null);
     setErrorMessage(null);
 
+    const nextErrors = validateAll();
+    setErrors(nextErrors);
+    setTouched({
+      firstName: true, lastName: true, phone: true,
+      specialization: true, licenseNumber: true, qualifications: true, consultationFee: true,
+    });
+    if (Object.keys(nextErrors).length > 0) {
+      setErrorMessage("Please fix the highlighted fields before saving.");
+      return;
+    }
+
+    setIsSaving(true);
+
     try {
-      const res = await fetch(`/api/v1/auth/profile`, {
+      const res = await fetch(`/api/v1/doctors/me`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -171,13 +275,29 @@ export default function DoctorProfilePage() {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: "Update failed" }));
-        throw new Error(err.detail || "Failed to update doctor profile");
+        const detail = err.detail;
+        let message = "Failed to update doctor profile";
+        if (typeof detail === "string") {
+          message = detail;
+        } else if (Array.isArray(detail)) {
+          message = detail
+            .map((d: any) => {
+              const field = (d.loc || []).filter((p: any) => p !== "body").join(" → ");
+              return field ? `${field}: ${d.msg}` : d.msg;
+            })
+            .join(" • ");
+        } else if (detail && typeof detail === "object") {
+          message = detail.msg || JSON.stringify(detail);
+        }
+        if (res.status === 409) {
+          message = `Phone already in use. ${message}`.trim();
+        }
+        throw new Error(message);
       }
 
       const updated = await res.json();
-      if (typeof window !== "undefined" && updated.user) {
-        localStorage.setItem("user_info", JSON.stringify(updated.user));
-        localStorage.setItem("user", JSON.stringify(updated.user));
+      if (typeof window !== "undefined" && updated) {
+        localStorage.setItem("doctor_profile", JSON.stringify(updated));
       }
       setSuccessMessage("Doctor profile and clinical credentials updated successfully!");
     } catch (err: any) {
@@ -230,7 +350,7 @@ export default function DoctorProfilePage() {
         </div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-6">
+      <form onSubmit={handleSave} noValidate className="space-y-6">
         {/* Photo Card */}
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 flex flex-col sm:flex-row items-center gap-6">
           <div className="relative group">
@@ -277,11 +397,12 @@ export default function DoctorProfilePage() {
               </label>
               <input
                 type="text"
-                required
                 value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                onChange={(e) => handleFieldChange("firstName", () => setFirstName(e.target.value))}
+                onBlur={() => handleBlur("firstName")}
+                className={inputClass("firstName")}
               />
+              {fieldError("firstName")}
             </div>
 
             <div>
@@ -290,11 +411,12 @@ export default function DoctorProfilePage() {
               </label>
               <input
                 type="text"
-                required
                 value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                onChange={(e) => handleFieldChange("lastName", () => setLastName(e.target.value))}
+                onBlur={() => handleBlur("lastName")}
+                className={inputClass("lastName")}
               />
+              {fieldError("lastName")}
             </div>
 
             <div>
@@ -305,12 +427,18 @@ export default function DoctorProfilePage() {
                 <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="tel"
-                  required
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                  onChange={(e) => handleFieldChange("phone", () => setPhone(e.target.value))}
+                  onBlur={() => handleBlur("phone")}
+                  placeholder="01712345678"
+                  className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 transition ${
+                    errors.phone
+                      ? "border-rose-400 focus:ring-rose-500 focus:bg-white"
+                      : "border-slate-200 focus:ring-emerald-500 focus:bg-white"
+                  }`}
                 />
               </div>
+              {fieldError("phone")}
             </div>
 
             <div>
@@ -345,13 +473,18 @@ export default function DoctorProfilePage() {
                 <Stethoscope className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
-                  required
                   value={specialization}
-                  onChange={(e) => setSpecialization(e.target.value)}
+                  onChange={(e) => handleFieldChange("specialization", () => setSpecialization(e.target.value))}
+                  onBlur={() => handleBlur("specialization")}
                   placeholder="e.g. Senior Cardiologist"
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                  className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 transition ${
+                    errors.specialization
+                      ? "border-rose-400 focus:ring-rose-500 focus:bg-white"
+                      : "border-slate-200 focus:ring-emerald-500 focus:bg-white"
+                  }`}
                 />
               </div>
+              {fieldError("specialization")}
             </div>
 
             <div>
@@ -362,13 +495,18 @@ export default function DoctorProfilePage() {
                 <FileCheck className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
-                  required
                   value={licenseNumber}
-                  onChange={(e) => setLicenseNumber(e.target.value)}
+                  onChange={(e) => handleFieldChange("licenseNumber", () => setLicenseNumber(e.target.value))}
+                  onBlur={() => handleBlur("licenseNumber")}
                   placeholder="e.g. BMDC-A-9921"
-                  className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                  className={`w-full pl-9 pr-3 py-2 bg-slate-50 border rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 transition ${
+                    errors.licenseNumber
+                      ? "border-rose-400 focus:ring-rose-500 focus:bg-white"
+                      : "border-slate-200 focus:ring-emerald-500 focus:bg-white"
+                  }`}
                 />
               </div>
+              {fieldError("licenseNumber")}
             </div>
 
             <div>
@@ -377,12 +515,13 @@ export default function DoctorProfilePage() {
               </label>
               <input
                 type="text"
-                required
                 value={qualifications}
-                onChange={(e) => setQualifications(e.target.value)}
+                onChange={(e) => handleFieldChange("qualifications", () => setQualifications(e.target.value))}
+                onBlur={() => handleBlur("qualifications")}
                 placeholder="e.g. MBBS, FCPS (Cardiology), FACC (USA)"
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                className={inputClass("qualifications")}
               />
+              {fieldError("qualifications")}
             </div>
 
             <div>
@@ -395,12 +534,17 @@ export default function DoctorProfilePage() {
                   type="number"
                   min="0"
                   step="50"
-                  required
                   value={consultationFee}
-                  onChange={(e) => setConsultationFee(Number(e.target.value))}
-                  className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition"
+                  onChange={(e) => handleFieldChange("consultationFee", () => setConsultationFee(Number(e.target.value)))}
+                  onBlur={() => handleBlur("consultationFee")}
+                  className={`w-full pl-8 pr-3 py-2 bg-slate-50 border rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 transition ${
+                    errors.consultationFee
+                      ? "border-rose-400 focus:ring-rose-500 focus:bg-white"
+                      : "border-slate-200 focus:ring-emerald-500 focus:bg-white"
+                  }`}
                 />
               </div>
+              {fieldError("consultationFee")}
             </div>
 
             <div className="sm:col-span-2">

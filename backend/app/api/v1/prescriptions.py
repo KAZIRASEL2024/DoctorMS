@@ -1,7 +1,7 @@
 """Digital E-Prescription API Endpoints with Instant PDF & QR Code Verification."""
 import uuid
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,7 +10,7 @@ from sqlalchemy.orm import selectinload
 from app.db.session import get_db
 from app.core.deps import get_current_tenant, get_current_user, require_roles, TenantContext, log_audit_event
 from app.models.prescription import MedicineMaster, Prescription, PrescriptionItem
-from app.models.emr import Encounter, VitalSign
+from app.models.emr import Encounter, VitalSign, LabTest, PatientLabReport
 from app.models.patient import Patient
 from app.models.doctor import DoctorProfile
 from app.models.tenant import Clinic
@@ -25,6 +25,7 @@ from app.schemas.prescription import (
 from app.services.pdf_service import (
     generate_verification_hash, build_prescription_pdf, build_prescription_html
 )
+from app.api.v1.appointments import resolve_patient_display_name
 
 router = APIRouter(prefix="/prescriptions", tags=["E-Prescriptions"])
 
@@ -107,7 +108,7 @@ async def list_prescriptions(
         select(Prescription)
         .options(
             selectinload(Prescription.items),
-            selectinload(Prescription.patient),
+            selectinload(Prescription.patient).selectinload(Patient.user),
             selectinload(Prescription.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user),
             selectinload(Prescription.encounter)
         )
@@ -169,7 +170,7 @@ async def list_prescriptions(
                     full = f"{u.first_name} {u.last_name}".strip()
                     doc_display = full if full.lower().startswith(("dr.", "dr ", "prof.", "prof ")) else f"Dr. {full}"
 
-        p_name = f"{rx.patient.first_name} {rx.patient.last_name}" if rx.patient else "Patient"
+        p_name = resolve_patient_display_name(rx.patient)
         p_mrn = rx.patient.mrn if rx.patient else "N/A"
         p_phone = rx.patient.phone if rx.patient else None
         p_gender = rx.patient.gender.value if rx.patient and hasattr(rx.patient.gender, "value") else (str(rx.patient.gender) if rx.patient else None)
@@ -269,6 +270,19 @@ async def submit_consultation_treatment(
     doctor = appointment.doctor
     clinic_id = appointment.clinic_id or tenant.clinic_id
 
+    # Strict slot lock guard: cannot consult future appointment before scheduled slot time unless already checked in or in consultation
+    if appointment.status not in (AppointmentStatus.IN_CONSULTATION, AppointmentStatus.CHECKED_IN) and appointment.start_time:
+        now_utc = datetime.now(timezone.utc)
+        appt_time = appointment.start_time
+        if appt_time.tzinfo is None:
+            appt_time = appt_time.replace(tzinfo=timezone.utc)
+        if appt_time > now_utc + timedelta(minutes=5):
+            slot_str = appt_time.strftime("%b %d, %Y • %I:%M %p")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Slot is locked until scheduled appointment time ({slot_str}). Please use 'Manage Slot / Swap' to reschedule if seeing the patient now."
+            )
+
     chief_complaint = request.symptoms or appointment.reason_for_visit or "Clinical Consultation"
     clinical_summary = f"Diagnosis: {request.diagnosis or 'Consultation'} | Facility: {request.bed_assignment or 'OPD'}"
     encounter = appointment.encounter
@@ -347,6 +361,60 @@ async def submit_consultation_treatment(
         )
         db.add(p_item)
 
+    # Create PatientLabReport orders for any diagnostic lab tests ordered in consultation
+    if getattr(request, "lab_tests", None):
+        today_str = datetime.now().strftime("%Y%m%d")
+        for idx, lt in enumerate(request.lab_tests):
+            t_name = (lt.test_name or "").strip()
+            if not t_name:
+                continue
+            existing_lr = await db.execute(
+                select(PatientLabReport).where(
+                    PatientLabReport.patient_id == patient.id,
+                    func.lower(PatientLabReport.test_name) == t_name.lower(),
+                    PatientLabReport.status.notin_(["Report Ready", "Completed", "Cancelled"])
+                ).limit(1)
+            )
+            if existing_lr.scalar_one_or_none():
+                continue
+            lab_test_uuid = None
+            resolved_code = lt.test_code
+            resolved_fee = float(lt.fee_bdt or 0.0)
+            if lt.lab_test_id:
+                try:
+                    lab_test_uuid = uuid.UUID(str(lt.lab_test_id))
+                    lt_res = await db.execute(select(LabTest).where(LabTest.id == lab_test_uuid))
+                    lt_obj = lt_res.scalar_one_or_none()
+                    if lt_obj:
+                        resolved_code = resolved_code or lt_obj.test_code
+                        if not resolved_fee:
+                            resolved_fee = float(lt_obj.price_bdt or 0.0)
+                except (ValueError, TypeError):
+                    lab_test_uuid = None
+            doc_user_name = "Attending Physician"
+            if doctor and doctor.staff and doctor.staff.user:
+                u = doctor.staff.user
+                full = f"{u.first_name} {u.last_name}".strip()
+                doc_user_name = full if full.lower().startswith(("dr.", "dr ", "prof.", "prof ")) else f"Dr. {full}"
+            p_fullname = resolve_patient_display_name(patient)
+            order_code = f"LAB-{today_str}-{str(uuid.uuid4())[:4].upper()}"
+            db.add(
+                PatientLabReport(
+                    clinic_id=clinic_id,
+                    order_code=order_code,
+                    patient_id=patient.id,
+                    patient_name=p_fullname,
+                    patient_mrn=patient.mrn,
+                    lab_test_id=lab_test_uuid,
+                    test_name=t_name,
+                    test_code=resolved_code,
+                    fee_bdt=resolved_fee,
+                    ordered_by_doctor=doc_user_name,
+                    status="Sample Collected",
+                    result_summary=lt.notes or "Ordered during clinical consultation"
+                )
+            )
+
     appointment.status = AppointmentStatus.COMPLETED
     if appointment.queue_token:
         appointment.queue_token.status = QueueStatus.COMPLETED
@@ -382,7 +450,7 @@ async def submit_consultation_treatment(
         patient_id=patient.id,
         doctor_id=doctor.id,
         prescription_code=prescription.prescription_code,
-        patient_name=f"{patient.first_name} {patient.last_name}",
+        patient_name=resolve_patient_display_name(patient),
         patient_mrn=patient.mrn,
         patient_phone=patient.phone,
         patient_age=p_age,

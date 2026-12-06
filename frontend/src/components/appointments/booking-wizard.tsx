@@ -26,7 +26,8 @@ import {
 export const BookingWizard: React.FC = () => {
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
-  const doctorIdParam = searchParams.get("doctorId");
+  const doctorIdParam = searchParams.get("doctorId") || searchParams.get("doctor_id");
+  const patientIdParam = searchParams.get("patient_id") || searchParams.get("patientId") || searchParams.get("mrn");
   const { user, token } = useAuth();
   const isPatientUser = user?.system_role === "PATIENT";
 
@@ -82,6 +83,29 @@ export const BookingWizard: React.FC = () => {
       setSelectedPatient(myPatientProfile);
     }
   }, [isPatientUser, myPatientProfile]);
+
+  useEffect(() => {
+    if (patientIdParam && !selectedPatient) {
+      apiClient<any>(`/admin/patients/${encodeURIComponent(patientIdParam)}/full-profile`)
+        .then((p) => {
+          if (p) {
+            setSelectedPatient({
+              id: p.id,
+              mrn: p.mrn,
+              first_name: p.first_name,
+              last_name: p.last_name,
+              phone: p.phone,
+              email: p.email,
+              gender: p.gender,
+              blood_group: p.blood_group,
+              date_of_birth: p.date_of_birth,
+              address_line: p.address,
+            } as any);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [patientIdParam, selectedPatient]);
 
   // 3. Fetch Available Slots for Selected Doctor & Date
   const { data: slotsData, isLoading: loadingSlots } = useQuery({

@@ -3,19 +3,14 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { DoctorDirectory } from "@/components/doctors/doctor-directory";
-import { BackButton } from "@/components/ui/back-button";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { useBranding } from "@/lib/branding-context";
 import { resolveImageUrl } from "@/lib/utils";
 import {
   Stethoscope,
-  PhoneCall,
-  Calendar,
   ShieldCheck,
-  ArrowRight,
   MapPin,
   Mail,
-  ChevronLeft,
 } from "lucide-react";
 
 export default function SpecialtiesPage() {
@@ -54,7 +49,7 @@ export default function SpecialtiesPage() {
       </div>
 
       {/* Public Navbar with Slide-Out Mobile Drawer */}
-      <PublicNavbar settings={settings} showBack={true} />
+      <PublicNavbar settings={settings} />
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-6 py-12 flex-1 w-full">
@@ -106,10 +101,19 @@ export default function SpecialtiesPage() {
 
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-500 gap-4">
             <p>© 2026 {settings?.hospital_name || "Hospital Management"}. All rights reserved.</p>
-            <p className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-500" />
-              <span>Currency: ৳ (BDT) • Instant E-Prescription with QR Verification</span>
-            </p>
+            <div className="flex flex-wrap items-center justify-center gap-4">
+              <p className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                <span>Currency: ৳ (BDT) • Instant E-Prescription with QR Verification</span>
+              </p>
+              {/* Temporary testing login link */}
+              <Link
+                href="/login"
+                className="text-slate-400 hover:text-emerald-400 underline underline-offset-4 transition"
+              >
+                Staff / Admin Sign In
+              </Link>
+            </div>
           </div>
         </div>
       </footer>

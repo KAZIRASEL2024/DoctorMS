@@ -17,6 +17,7 @@ class SystemRole(str, enum.Enum):
     PATIENT = "PATIENT"
     NURSE = "NURSE"
     LAB_ASSISTANT = "LAB_ASSISTANT"
+    ACCOUNTANT = "ACCOUNTANT"
 
 
 class ClinicRole(str, enum.Enum):
@@ -26,6 +27,7 @@ class ClinicRole(str, enum.Enum):
     RECEPTIONIST = "RECEPTIONIST"
     NURSE = "NURSE"
     LAB_ASSISTANT = "LAB_ASSISTANT"
+    ACCOUNTANT = "ACCOUNTANT"
 
 
 class AuditAction(str, enum.Enum):

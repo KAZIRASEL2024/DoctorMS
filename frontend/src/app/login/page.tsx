@@ -5,9 +5,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useBranding } from "@/lib/branding-context";
+import { apiClient } from "@/lib/api-client";
 import { resolveImageUrl } from "@/lib/utils";
 import {
-  ArrowLeft,
   Mail,
   Lock,
   Eye,
@@ -29,6 +29,7 @@ interface RoleOption {
 
 const DEMO_ROLES: RoleOption[] = [
   { label: "Admin", email: "admin@metrohealth.com", pass: "AdminPass123!" },
+  { label: "Accounts", email: "accounts@metrohealth.com", pass: "Pass@1234" },
   { label: "Doctor", email: "dr.smith@metrohealth.com", pass: "DoctorPass123!" },
   { label: "Nurse", email: "farzana.nurse@metrohealth.com", pass: "NursePass123!" },
   { label: "Lab Assistant", email: "lab@metrohealth.com", pass: "LabPass123!" },
@@ -47,7 +48,8 @@ function LoginFormContent() {
   const [logoError, setLogoError] = useState(false);
 
   const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
-  const redirectUrl = searchParams.get("redirect");
+  const rawRedirect = searchParams.get("redirect") || searchParams.get("next");
+  const redirectUrl = rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && rawRedirect !== "/login" ? rawRedirect : null;
   const [activeTab, setActiveTab] = useState<"login" | "register">(initialTab);
 
   // Login form state
@@ -205,39 +207,65 @@ function LoginFormContent() {
     }
 
     setIsLoginLoading(true);
+    let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
 
     try {
-      const response = await fetch("/api/v1/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: loginEmail.trim(), password: loginPassword }),
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        failsafeTimer = setTimeout(() => {
+          reject(
+            new Error(
+              "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+            )
+          );
+        }, 9000);
       });
 
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({ detail: "Login failed" }));
-        throw new Error(data.detail || "Authentication failed");
-      }
+      const loggedUser = await Promise.race([
+        login(loginEmail.trim(), loginPassword),
+        timeoutPromise,
+      ]);
 
-      const data = await response.json();
-      login(data.access_token, data.refresh_token, data.user, data.active_clinic_id);
-
+      let targetPath = "/dashboard";
       if (redirectUrl) {
-        router.push(redirectUrl);
-      } else if (data.user.system_role === "PATIENT") {
-        router.push("/patient/dashboard");
-      } else if (data.user.system_role === "SUPER_ADMIN") {
-        router.push("/dashboard/admin");
+        targetPath = redirectUrl;
+      } else if (loggedUser.system_role === "PATIENT") {
+        targetPath = "/patient/dashboard";
+      } else if (loggedUser.system_role === "SUPER_ADMIN") {
+        targetPath = "/dashboard/admin";
       } else if (
-        data.user.system_role === "NURSE" ||
-        data.user.clinic_memberships?.[0]?.role === "NURSE"
+        loggedUser.system_role === "ACCOUNTANT" ||
+        loggedUser.clinic_memberships?.[0]?.role === "ACCOUNTANT"
       ) {
-        router.push("/dashboard/nurse");
-      } else {
-        router.push("/dashboard");
+        targetPath = "/dashboard/accounts";
+      } else if (
+        loggedUser.system_role === "NURSE" ||
+        loggedUser.clinic_memberships?.[0]?.role === "NURSE"
+      ) {
+        targetPath = "/dashboard/nurse";
       }
+
+      router.replace(targetPath);
+      setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname === "/login") {
+          window.location.href = targetPath;
+        }
+      }, 1200);
     } catch (err: any) {
-      setLoginError(err.message || "Failed to connect to backend server");
+      if (
+        /timed out|cannot reach backend|failed to fetch|networkerror|network request failed/i.test(
+          err?.message || ""
+        )
+      ) {
+        setLoginError(
+          err?.message?.includes("Login timed out")
+            ? err.message
+            : "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+        );
+      } else {
+        setLoginError(err?.message || "Authentication failed");
+      }
     } finally {
+      if (failsafeTimer) clearTimeout(failsafeTimer);
       setIsLoginLoading(false);
     }
   };
@@ -288,44 +316,55 @@ function LoginFormContent() {
     }
 
     setIsRegisterLoading(true);
+    let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
 
     try {
       const parts = regFullName.trim().split(" ");
       const firstName = parts[0] || "Patient";
       const lastName = parts.slice(1).join(" ") || "User";
 
-      const response = await fetch("/api/v1/auth/patient-register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          first_name: firstName,
-          last_name: lastName,
-          full_name: regFullName.trim(),
-          email: regEmail.trim(),
-          phone: regPhone.trim(),
-          password: regPassword,
-          age: Number(regAge),
-          gender: regGender,
-          blood_group: regBloodGroup,
-          address: regAddress.trim(),
-        }),
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        failsafeTimer = setTimeout(() => {
+          reject(
+            new Error(
+              "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+            )
+          );
+        }, 9000);
       });
 
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({ detail: "Registration failed" }));
-        throw new Error(data.detail || "Failed to create patient account");
-      }
+      const data = await Promise.race([
+        apiClient<any>("/auth/patient-register", {
+          method: "POST",
+          timeout: 8000,
+          body: JSON.stringify({
+            first_name: firstName,
+            last_name: lastName,
+            full_name: regFullName.trim(),
+            email: regEmail.trim(),
+            phone: regPhone.trim(),
+            password: regPassword,
+            age: Number(regAge),
+            gender: regGender,
+            blood_group: regBloodGroup,
+            address: regAddress.trim(),
+          }),
+        }),
+        timeoutPromise,
+      ]);
 
-      const data = await response.json();
-      login(data.access_token, data.refresh_token, data.user, data.active_clinic_id);
-      if (redirectUrl) {
-        router.push(redirectUrl);
-      } else {
-        router.push("/patient/dashboard");
-      }
+      await login(data.access_token, data.refresh_token, data.user, data.active_clinic_id);
+      const targetPath = redirectUrl || "/patient/dashboard";
+      router.replace(targetPath);
+      setTimeout(() => {
+        if (typeof window !== "undefined" && window.location.pathname === "/login") {
+          window.location.href = targetPath;
+        }
+      }, 1200);
     } catch (err: any) {
-      setRegisterError(err.message || "Registration failed");
+      setRegisterError(err?.message || "Registration failed");
     } finally {
+      if (failsafeTimer) clearTimeout(failsafeTimer);
       setIsRegisterLoading(false);
     }
   };
@@ -353,19 +392,13 @@ function LoginFormContent() {
 
         {/* RIGHT FORM PANEL */}
         <div className="p-6 sm:p-8 md:p-10 flex flex-col justify-center bg-white relative overflow-y-auto">
-          {/* Back to Home link */}
-          <div className="mb-4">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Home</span>
-            </Link>
-          </div>
-
-          {/* Dynamic Hospital Branding */}
-          <div className="flex items-center gap-3 mb-5">
+          {/* Dynamic Hospital Branding (clickable home link) */}
+          <Link
+            href="/"
+            title="Go to Home"
+            aria-label="Go to Home"
+            className="flex items-center gap-3 mb-5 cursor-pointer group transition-opacity hover:opacity-90"
+          >
             {settings?.logo_url && !logoError ? (
               <img
                 src={resolveImageUrl(settings.logo_url)}
@@ -386,7 +419,7 @@ function LoginFormContent() {
                 {settings?.tagline || "Advanced Care & Hospital Management"}
               </p>
             </div>
-          </div>
+          </Link>
 
           {/* Redirect Notice if coming from appointment booking */}
           {redirectUrl && (

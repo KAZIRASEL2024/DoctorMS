@@ -272,31 +272,38 @@ def build_prescription_pdf(rx: Dict[str, Any]) -> bytes:
 
     y_curr = 468
     items = rx.get("items", [])
-    for idx, item in enumerate(items[:7]):
-        row_bg = (0.97, 0.98, 0.99) if idx % 2 == 0 else (1.0, 1.0, 1.0)
-        pdf.rect(25, y_curr - 8, 545, 22, stroke=False, fill_color=row_bg)
+    if not items:
+        pdf.rect(25, y_curr - 8, 545, 24, stroke=False, fill_color=(0.97, 0.98, 0.99))
+        pdf.set_text_color(0.35, 0.4, 0.45)
+        pdf.set_font("/F1", 8)
+        pdf.text(38, y_curr + 4, "No medications prescribed. General clinical advice, lifestyle modification, and follow-up only.")
+        y_curr -= 28
+    else:
+        for idx, item in enumerate(items[:7]):
+            row_bg = (0.97, 0.98, 0.99) if idx % 2 == 0 else (1.0, 1.0, 1.0)
+            pdf.rect(25, y_curr - 8, 545, 22, stroke=False, fill_color=row_bg)
 
-        pdf.set_text_color(0.1, 0.15, 0.2)
-        pdf.set_font("/F2", 8)
-        med_display = f"{idx + 1}. {item.get('medicine_name')}"
-        if item.get("generic_name"):
-            med_display += f" ({item.get('generic_name')})"
-        pdf.text(32, y_curr + 4, med_display[:40])
+            pdf.set_text_color(0.1, 0.15, 0.2)
+            pdf.set_font("/F2", 8)
+            med_display = f"{idx + 1}. {item.get('medicine_name')}"
+            if item.get("generic_name"):
+                med_display += f" ({item.get('generic_name')})"
+            pdf.text(32, y_curr + 4, med_display[:40])
 
-        pdf.set_text_color(0.08, 0.35, 0.6)
-        pdf.set_font("/F2", 8)
-        pdf.text(230, y_curr + 4, str(item.get("dosage", "-")))
+            pdf.set_text_color(0.08, 0.35, 0.6)
+            pdf.set_font("/F2", 8)
+            pdf.text(230, y_curr + 4, str(item.get("dosage", "-")))
 
-        pdf.set_text_color(0.2, 0.25, 0.3)
-        pdf.set_font("/F1", 7.5)
-        pdf.text(325, y_curr + 4, str(item.get("duration", "-")))
+            pdf.set_text_color(0.2, 0.25, 0.3)
+            pdf.set_font("/F1", 7.5)
+            pdf.text(325, y_curr + 4, str(item.get("duration", "-")))
 
-        # Clean ASCII meal timing for PDF Helvetica
-        meal_timing_str = str(item.get("meal_timing", "-")).split("/")[0].strip()
-        instr_str = f"{meal_timing_str} - {item.get('instructions', '')}".strip(" -")
-        pdf.text(400, y_curr + 4, instr_str[:32])
+            # Clean ASCII meal timing for PDF Helvetica
+            meal_timing_str = str(item.get("meal_timing", "-")).split("/")[0].strip()
+            instr_str = f"{meal_timing_str} - {item.get('instructions', '')}".strip(" -")
+            pdf.text(400, y_curr + 4, instr_str[:32])
 
-        y_curr -= 24
+            y_curr -= 24
 
     # 6. Advice & Follow Up (y = 260 down to 140)
     y_curr = min(y_curr, 280)
@@ -371,22 +378,30 @@ def build_prescription_html(rx: Dict[str, Any]) -> str:
     primary_color = rx.get("primary_color", "#059669")
 
     v = rx.get("vitals") or {}
-    items_rows = "".join([
-        f"""<tr class="border-b border-slate-100 text-xs hover:bg-slate-50/50">
-            <td class="py-2.5 px-3 font-semibold text-slate-800">
-                <span class="font-bold mr-1.5" style="color: {primary_color};">{i+1}.</span>
-                {item.get('medicine_name')}
-                {f'<span class="block text-[10px] text-slate-400 font-normal">({item.get("generic_name")})</span>' if item.get("generic_name") else ''}
-            </td>
-            <td class="py-2.5 px-3 font-mono font-bold" style="color: {primary_color};">{item.get('dosage')}</td>
-            <td class="py-2.5 px-3 font-medium text-slate-700">{item.get('duration')}</td>
-            <td class="py-2.5 px-3 font-medium text-slate-800">
-                {item.get('meal_timing')}
-                {f'<span class="block text-[10px] text-slate-500 font-normal mt-0.5">{item.get("instructions")}</span>' if item.get("instructions") else ''}
+    raw_items = rx.get("items", [])
+    if not raw_items:
+        items_rows = """<tr class="border-b border-slate-100 text-xs">
+            <td colspan="4" class="py-6 px-4 text-center text-xs text-slate-500 italic bg-slate-50/50 rounded-lg">
+                No medications prescribed — General clinical advice, lifestyle modification, and follow-up only.
             </td>
         </tr>"""
-        for i, item in enumerate(rx.get("items", []))
-    ])
+    else:
+        items_rows = "".join([
+            f"""<tr class="border-b border-slate-100 text-xs hover:bg-slate-50/50">
+                <td class="py-2.5 px-3 font-semibold text-slate-800">
+                    <span class="font-bold mr-1.5" style="color: {primary_color};">{i+1}.</span>
+                    {item.get('medicine_name')}
+                    {f'<span class="block text-[10px] text-slate-400 font-normal">({item.get("generic_name")})</span>' if item.get("generic_name") else ''}
+                </td>
+                <td class="py-2.5 px-3 font-mono font-bold" style="color: {primary_color};">{item.get('dosage')}</td>
+                <td class="py-2.5 px-3 font-medium text-slate-700">{item.get('duration')}</td>
+                <td class="py-2.5 px-3 font-medium text-slate-800">
+                    {item.get('meal_timing')}
+                    {f'<span class="block text-[10px] text-slate-500 font-normal mt-0.5">{item.get("instructions")}</span>' if item.get("instructions") else ''}
+                </td>
+            </tr>"""
+            for i, item in enumerate(raw_items)
+        ])
 
     return f"""<!DOCTYPE html>
 <html lang="en">

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useSidebar } from "@/lib/sidebar-context";
 import { useBranding } from "@/lib/branding-context";
+import { useThemeCustomizer } from "@/context/ThemeCustomizerContext";
 import { resolveImageUrl } from "@/lib/utils";
 import {
   Calendar,
@@ -27,6 +28,7 @@ import {
   X,
   FlaskConical,
   Receipt,
+  Inbox,
 } from "lucide-react";
 
 interface NavItem {
@@ -37,9 +39,11 @@ interface NavItem {
 
 export const Sidebar: React.FC = () => {
   const pathname = usePathname();
-  const { currentRole } = useAuth();
+  const { user, currentRole } = useAuth();
+  const effectiveRole = (currentRole || user?.role || user?.system_role || "").toUpperCase();
   const { isOpen, isMobileOpen, close, isPinned, togglePin } = useSidebar();
   const { settings } = useBranding();
+  const { prefs } = useThemeCustomizer();
 
   // Desktop hover state for mini-rail expand
   const [isHovered, setIsHovered] = useState(false);
@@ -47,17 +51,20 @@ export const Sidebar: React.FC = () => {
 
   // Mobile drawer open state
   const mobileOpen = isMobileOpen ?? isOpen;
+  const sidebarType = prefs.sidebarType;
 
-  // Desktop-specific expanded state
-  const isDesktopExpanded = isHovered || isPinned;
+  // Desktop-specific expanded state (Default keeps sidebar expanded; Minimal collapses until hovered/pinned)
+  const isDesktopExpanded = sidebarType === "default" || isHovered || isPinned;
 
-  // Unified boolean: show labels on mobile when drawer is open, or on desktop when hovered/pinned
+  // Unified boolean: show labels on mobile when drawer is open, or on desktop when hovered/pinned/default
   const showLabels = mobileOpen || isDesktopExpanded;
 
   // Active role dashboard home destination (prevents kicking user back to public "/")
   const dashboardHomeHref =
     currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
       ? "/dashboard/admin"
+      : currentRole === "ACCOUNTANT"
+      ? "/dashboard/accounts"
       : currentRole === "DOCTOR"
       ? "/dashboard/doctor"
       : currentRole === "NURSE"
@@ -94,10 +101,12 @@ export const Sidebar: React.FC = () => {
       { label: "Clinic Profile", href: "/dashboard/settings", icon: Building2 },
       { label: "Admin Profile", href: "/dashboard/admin/profile", icon: UserCog },
       { label: "Audit Logs", href: "/dashboard/admin/audit", icon: ShieldCheck },
+      { label: "Inquiries & Complaints", href: "/dashboard/admin/inquiries", icon: Inbox },
     ];
   } else if (currentRole === "DOCTOR") {
     navItems = [
       { label: "Clinical Queue", href: "/dashboard/doctor", icon: Stethoscope },
+      { label: "Live Queue TV", href: "/dashboard/doctor/queue", icon: Tv },
       { label: "Hospital Units (Bed/Cabin/ICU/CCU)", href: "/dashboard/units", icon: Bed },
       { label: "My Schedule", href: "/dashboard/doctor/schedule", icon: Calendar },
       { label: "Patients EMR", href: "/dashboard/patients", icon: Users },
@@ -107,9 +116,10 @@ export const Sidebar: React.FC = () => {
   } else if (currentRole === "PATIENT") {
     navItems = [
       { label: "Patient Portal", href: "/patient/dashboard", icon: Activity },
+      { label: "Live Queue TV", href: "/dashboard/patient/queue", icon: Tv },
       { label: "Book Appointment", href: "/dashboard/appointments/book", icon: Calendar },
-      { label: "Book Lab Tests", href: "/lab-facilities", icon: FlaskConical },
-      { label: "Home Care Nurses", href: "/nurses", icon: Users },
+      { label: "Book Lab Tests", href: "/patient/lab-tests", icon: FlaskConical },
+      { label: "Home Care Nurses", href: "/patient/nurses", icon: Users },
       { label: "Diagnostic Lab Reports", href: "/patient/lab-reports", icon: FlaskConical },
       { label: "My Prescriptions", href: "/dashboard/prescriptions", icon: FileText },
       { label: "My Bills & Receipts", href: "/patient/bills", icon: CreditCard },
@@ -121,6 +131,12 @@ export const Sidebar: React.FC = () => {
       { label: "My Patient Bookings", href: "/dashboard/nurse", icon: Calendar },
       { label: "Nurse Profile & DP", href: "/dashboard/nurse/profile", icon: Users },
       { label: "Public Directory", href: "/nurses", icon: HeartPulse },
+    ];
+  } else if (effectiveRole === "ACCOUNTANT" || currentRole === "ACCOUNTANT") {
+    navItems = [
+      { label: "Accounts Desk", href: "/dashboard/accounts", icon: Receipt },
+      { label: "Generate Sector Bill", href: "/dashboard/billing", icon: CreditCard },
+      { label: "Paid Receipts & Refunds", href: "/dashboard/accounts?filter=paid", icon: ShieldCheck },
     ];
   } else if (currentRole === "LAB_ASSISTANT") {
     navItems = [
@@ -154,15 +170,65 @@ export const Sidebar: React.FC = () => {
         />
       )}
 
-      {/* Sidebar: Fixed slide-out drawer on mobile (< lg) / Hover-to-expand Mini-Rail on Desktop (lg+) */}
+      {/* Horizontal Top Navigation Strip when sidebarType === "horizontal" (lg+) */}
+      {sidebarType === "horizontal" && (
+        <nav
+          aria-label="Horizontal navigation"
+          className="hidden lg:flex items-center justify-between gap-2 bg-slate-900 text-slate-100 border-b border-slate-800 px-6 py-2.5 overflow-x-auto shrink-0 z-30"
+        >
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href={dashboardHomeHref}
+              className="flex items-center gap-2 pe-3 border-e border-slate-700/80 hover:opacity-90"
+            >
+              <span className="font-bold text-sm text-white whitespace-nowrap">
+                {settings?.hospital_name || "Mir Health"}
+              </span>
+            </Link>
+            <div className="flex items-center gap-1">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const [itemPath, itemQuery] = item.href.split("?");
+                const currentSearch =
+                  typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
+                const isActive = itemQuery
+                  ? pathname === itemPath && currentSearch.includes(itemQuery)
+                  : (pathname === itemPath && !currentSearch.includes("filter=paid")) ||
+                    (itemPath !== "/dashboard" &&
+                      itemPath !== "/dashboard/admin" &&
+                      !itemQuery &&
+                      pathname.startsWith(itemPath + "/"));
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+                      isActive
+                        ? "bg-[var(--brand-primary)] text-white shadow-xs"
+                        : "text-slate-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </nav>
+      )}
+
+      {/* Sidebar: Fixed slide-out drawer on mobile (< lg) / Hover-to-expand or Default Sidebar on Desktop (lg+) */}
       <aside
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
-        className={`fixed inset-y-0 left-0 z-40 bg-slate-900 text-slate-100 flex flex-col min-h-screen border-r border-slate-800 transition-all duration-200 ease-out shrink-0 select-none ${
+        className={`fixed inset-y-0 start-0 z-40 bg-slate-900 text-slate-100 flex flex-col min-h-screen border-e border-slate-800 transition-all duration-200 ease-out shrink-0 select-none ${
+          sidebarType === "horizontal" ? "lg:hidden" : ""
+        } ${
           mobileOpen
             ? "translate-x-0 w-64 sm:w-72 shadow-2xl"
-            : "-translate-x-full w-64 sm:w-72"
-        } lg:translate-x-0 ${
+            : "-translate-x-full rtl:translate-x-full w-64 sm:w-72"
+        } lg:translate-x-0 rtl:lg:translate-x-0 ${
           isDesktopExpanded ? "lg:w-64 lg:shadow-2xl" : "lg:w-[72px]"
         }`}
       >
@@ -242,11 +308,16 @@ export const Sidebar: React.FC = () => {
         <nav className="flex-1 px-2.5 py-4 space-y-1.5 overflow-y-auto overflow-x-hidden">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive =
-              pathname === item.href ||
-              (item.href !== "/dashboard" &&
-                item.href !== "/dashboard/admin" &&
-                pathname.startsWith(item.href + "/"));
+            const [itemPath, itemQuery] = item.href.split("?");
+            const currentSearch =
+              typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
+            const isActive = itemQuery
+              ? pathname === itemPath && currentSearch.includes(itemQuery)
+              : pathname === itemPath && !currentSearch.includes("filter=paid") ||
+                (itemPath !== "/dashboard" &&
+                  itemPath !== "/dashboard/admin" &&
+                  !itemQuery &&
+                  pathname.startsWith(itemPath + "/"));
 
             return (
               <Link
@@ -254,14 +325,14 @@ export const Sidebar: React.FC = () => {
                 href={item.href}
                 onClick={close}
                 title={!showLabels ? item.label : undefined}
-                className={`group relative flex items-center rounded-xl transition-all duration-200 min-h-[42px] ${
+                className={`group relative flex items-center rounded-xl cursor-pointer transition-all duration-150 ease-out min-h-[42px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)] ${
                   showLabels
                     ? "px-3.5 py-2.5 gap-3 w-full justify-start"
                     : "lg:w-11 lg:h-11 lg:p-0 lg:justify-center lg:mx-auto px-3.5 py-2.5 gap-3 w-full justify-start"
                 } ${
                   isActive
                     ? "bg-[var(--brand-primary)] text-white shadow-sm font-semibold"
-                    : "text-slate-300 hover:bg-slate-800/80 hover:text-white font-medium"
+                    : "text-slate-300 hover:bg-white/15 hover:text-white hover:translate-x-1 hover:shadow-sm font-medium"
                 }`}
               >
                 {/* Crisp centered 20px Lucide icon */}

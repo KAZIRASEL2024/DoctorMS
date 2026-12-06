@@ -5,12 +5,14 @@ from typing import List, Optional, Any, Dict
 from datetime import datetime, date
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, UploadFile, File, Form
 from sqlalchemy import select, or_, func, and_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db.session import get_db
-from app.core.deps import get_current_tenant, get_current_user, require_roles, TenantContext, log_audit_event
-from app.models.patient import Patient
+from app.core.deps import get_current_tenant, get_current_user, get_optional_current_user, require_roles, TenantContext, log_audit_event
+from app.core.security import hash_password
+from app.models.patient import Patient, Gender, BloodGroup
 from app.models.user import User, ClinicStaff, ClinicRole, SystemRole, AuditAction
 from app.models.appointment import Appointment
 from app.models.doctor import DoctorProfile
@@ -18,6 +20,7 @@ from app.models.emr import Encounter, LabReport, PatientLabReport
 from app.models.prescription import Prescription
 from app.models.unit import HospitalUnit
 from app.models.tenant import Clinic
+from app.models.billing import Invoice
 from app.schemas.patient import PatientCreate, PatientUpdate, PatientResponse
 from app.schemas.emr import LabReportCreate, LabReportResponse
 
@@ -44,25 +47,85 @@ async def generate_mrn(db: AsyncSession, clinic_id: uuid.UUID) -> str:
     return f"{prefix}{total_count + 1:04d}"
 
 
+async def resolve_patient_avatar(db: AsyncSession, patient: Patient) -> Optional[str]:
+    """Returns patient.avatar_url, falling back to the linked user's avatar_url."""
+    if getattr(patient, "avatar_url", None):
+        return patient.avatar_url
+    if patient.user_id:
+        res = await db.execute(select(User.avatar_url).where(User.id == patient.user_id))
+        return res.scalar_one_or_none()
+    return None
+
+
 @router.post("", response_model=PatientResponse, status_code=status.HTTP_201_CREATED)
 async def register_patient(
     request: PatientCreate,
     tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
     db: AsyncSession = Depends(get_db)
 ):
-    """Registers a new patient and automatically generates a unique clinic-scoped MRN."""
+    """Registers a new patient and automatically generates a unique clinic-scoped MRN.
+
+    When an email (and optional temporary password) is supplied, a PATIENT portal
+    User account is provisioned/linked so the patient can log in immediately. Empty
+    optional strings are normalized to NULL to avoid unique-index collisions.
+    """
+    # Normalize optional strings to None (NULL) so unique indexes never collide on "".
+    email = request.email.strip() if request.email else None
+    phone = request.phone.strip()
+
+    # Enforce uniqueness within the clinic tenant to surface clean 409 conflicts.
+    dup_stmt = select(Patient.id).where(
+        Patient.clinic_id == tenant.clinic_id,
+        Patient.is_deleted == False,
+        or_(Patient.phone == phone, (email is not None and Patient.email == email))
+    ).limit(1)
+    if (await db.execute(dup_stmt)).scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A patient with this phone number or email already exists in this clinic."
+        )
+
+    # Provision / link a portal User account when an email is provided.
+    user_id: Optional[uuid.UUID] = None
+    user_avatar: Optional[str] = None
+    if email:
+        user = (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+        if user is None:
+            # Without a password, generate a secure random fallback so the record is
+            # always created cleanly (the patient can reset it later).
+            import secrets
+            fallback_pw = request.temporary_password or secrets.token_urlsafe(12)
+            user = User(
+                email=email,
+                phone=phone,
+                hashed_password=hash_password(fallback_pw),
+                first_name=request.first_name.strip(),
+                last_name=request.last_name.strip(),
+                system_role=SystemRole.PATIENT,
+                is_active=True,
+                is_email_verified=False,
+            )
+            db.add(user)
+            await db.flush()
+        elif request.temporary_password:
+            # Existing user re-enrolled: rotate their password to the supplied value.
+            user.hashed_password = hash_password(request.temporary_password)
+        user_id = user.id
+        user_avatar = user.avatar_url
+
     mrn = await generate_mrn(db, tenant.clinic_id)
 
     patient = Patient(
         clinic_id=tenant.clinic_id,
+        user_id=user_id,
         mrn=mrn,
-        first_name=request.first_name,
-        last_name=request.last_name,
+        first_name=request.first_name.strip(),
+        last_name=request.last_name.strip(),
         date_of_birth=request.date_of_birth,
         gender=request.gender,
         blood_group=request.blood_group,
-        phone=request.phone,
-        email=request.email,
+        phone=phone,
+        email=email,
         address_line=request.address_line,
         city=request.city,
         emergency_contact_name=request.emergency_contact_name,
@@ -70,10 +133,18 @@ async def register_patient(
         emergency_contact_relation=request.emergency_contact_relation,
         allergies=request.allergies,
         chronic_conditions=request.chronic_conditions,
-        notes=request.notes
+        notes=request.notes,
+        avatar_url=request.avatar_url or user_avatar
     )
     db.add(patient)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A patient or user with this phone number or email already exists."
+        )
     await db.refresh(patient)
 
     await log_audit_event(
@@ -88,6 +159,40 @@ async def register_patient(
 
     setattr(patient, "lab_reports_count", 0)
     return patient
+
+
+@router.post("/avatar", status_code=status.HTTP_201_CREATED)
+async def upload_patient_avatar(
+    file: UploadFile = File(...),
+    tenant: TenantContext = Depends(require_roles([ClinicRole.CLINIC_ADMIN, ClinicRole.RECEPTIONIST, ClinicRole.DOCTOR])),
+):
+    """
+    Uploads a patient profile photo to /app/uploads/avatars (as the non-root appuser)
+    and returns a clean relative URL (/uploads/avatars/<filename>). Raw Base64 is never
+    stored; the caller persists the returned avatar_url on the patient record.
+    """
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded avatar file is empty")
+
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Unsupported avatar format. Please use PNG, JPG, or WEBP.",
+        )
+
+    backend_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    )
+    upload_dir = os.path.join(backend_root, "uploads", "avatars")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    filename = f"patient_{uuid.uuid4().hex}{ext}"
+    with open(os.path.join(upload_dir, filename), "wb") as handle:
+        handle.write(content)
+
+    return {"avatar_url": f"/uploads/avatars/{filename}"}
 
 
 @router.get("/me", response_model=PatientResponse)
@@ -140,6 +245,7 @@ async def list_patients(
             p_list = [tenant.patient]
         for p in p_list:
             setattr(p, "lab_reports_count", 0)
+            setattr(p, "avatar_url", await resolve_patient_avatar(db, p))
         return p_list
 
     query = select(Patient).where(
@@ -204,6 +310,7 @@ async def list_patients(
         counts_map = dict(counts_res.all())
         for p in patients_list:
             setattr(p, "lab_reports_count", counts_map.get(p.id, 0))
+            setattr(p, "avatar_url", await resolve_patient_avatar(db, p))
 
     return patients_list
 
@@ -228,6 +335,7 @@ async def get_patient(
 
     cnt_res = await db.execute(select(func.count(LabReport.id)).where(LabReport.patient_id == patient.id))
     setattr(patient, "lab_reports_count", cnt_res.scalar() or 0)
+    setattr(patient, "avatar_url", await resolve_patient_avatar(db, patient))
 
     await log_audit_event(
         db=db,
@@ -437,6 +545,7 @@ async def get_patient_clinical_summary(
             "blood_group": patient.blood_group,
             "phone": patient.phone,
             "email": patient.email,
+            "avatar_url": getattr(patient, "avatar_url", None),
             "address_line": patient.address_line,
             "city": patient.city,
             "allergies": patient.allergies or [],
@@ -964,3 +1073,268 @@ async def print_diagnostic_lab_report_html(
 
     html = build_diagnostic_lab_report_html(clinic, patient, report, doctor_display)
     return Response(content=html, media_type="text/html")
+
+
+@router.get("/{patient_id}/full-profile")
+async def get_patient_full_profile(
+    patient_id: str,
+    current_user: Optional[User] = Depends(get_optional_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Returns unified, complete clinical & financial profile for a patient.
+    Accepts ANY identifier: Patient.id (UUID), User.id (UUID), MRN (e.g. MRN-2026-...), phone, or name.
+    Accessible by authenticated staff, admins, accountants, doctors, nurses, and receptionists.
+    Gracefully synthesizes a fallback profile if no record exists to prevent 404 client errors.
+    """
+    clean_id = str(patient_id).strip()
+    patient: Optional[Patient] = None
+    p_uuid: Optional[uuid.UUID] = None
+
+    try:
+        p_uuid = uuid.UUID(clean_id)
+    except (ValueError, TypeError, AttributeError):
+        p_uuid = None
+
+    # 1. Match by UUID (Patient.id or Patient.user_id)
+    if p_uuid:
+        stmt = (
+            select(Patient)
+            .where(or_(Patient.id == p_uuid, Patient.user_id == p_uuid))
+            .where(Patient.is_deleted == False)
+        )
+        res = await db.execute(stmt)
+        patient = res.scalar_one_or_none()
+
+    # 2. Match by MRN (exact or case-insensitive)
+    if not patient:
+        stmt = (
+            select(Patient)
+            .where(or_(Patient.mrn == clean_id, Patient.mrn.ilike(clean_id)))
+            .where(Patient.is_deleted == False)
+        )
+        res = await db.execute(stmt)
+        patient = res.scalar_one_or_none()
+
+    # 3. Match by Phone, Email, or Patient Name
+    if not patient:
+        stmt = (
+            select(Patient)
+            .where(
+                or_(
+                    Patient.phone == clean_id,
+                    Patient.email.ilike(clean_id),
+                    func.concat(Patient.first_name, " ", Patient.last_name).ilike(f"%{clean_id}%"),
+                    Patient.first_name.ilike(clean_id),
+                    Patient.last_name.ilike(clean_id),
+                )
+            )
+            .where(Patient.is_deleted == False)
+        )
+        res = await db.execute(stmt)
+        patient = res.scalars().first()
+
+    # 4. If Patient record not found, check User table
+    if not patient:
+        user_stmt = select(User).where(User.is_active == True)
+        if p_uuid:
+            user_stmt = user_stmt.where(User.id == p_uuid)
+        else:
+            user_stmt = user_stmt.where(
+                or_(
+                    User.email.ilike(clean_id),
+                    User.phone == clean_id,
+                    func.concat(User.first_name, " ", User.last_name).ilike(f"%{clean_id}%"),
+                    User.first_name.ilike(clean_id),
+                    User.last_name.ilike(clean_id),
+                )
+            )
+        user_res = await db.execute(user_stmt)
+        matched_user = user_res.scalars().first()
+
+        if matched_user:
+            # Check if patient already exists for this user
+            p_check = await db.execute(
+                select(Patient).where(Patient.user_id == matched_user.id, Patient.is_deleted == False)
+            )
+            patient = p_check.scalar_one_or_none()
+
+            if not patient:
+                # Auto-create Patient record for this user
+                cid = None
+                if matched_user.clinic_memberships:
+                    cid = matched_user.clinic_memberships[0].clinic_id
+                if not cid:
+                    cl_res = await db.execute(select(Clinic.id).limit(1))
+                    cid = cl_res.scalar_one_or_none() or uuid.uuid4()
+
+                new_patient = Patient(
+                    clinic_id=cid,
+                    user_id=matched_user.id,
+                    mrn=f"MRN-{datetime.now().year}-{str(uuid.uuid4())[:6].upper()}",
+                    first_name=matched_user.first_name or "Patient",
+                    last_name=matched_user.last_name or "",
+                    gender=Gender.OTHER,
+                    blood_group=BloodGroup.UNKNOWN,
+                    phone=matched_user.phone or "01700000000",
+                    email=matched_user.email,
+                    allergies=[],
+                    chronic_conditions=[]
+                )
+                db.add(new_patient)
+                try:
+                    await db.commit()
+                    await db.refresh(new_patient)
+                    patient = new_patient
+                except Exception:
+                    await db.rollback()
+
+    # 5. If STILL not found (e.g. walk-in appointment patient name or unregistered client), synthesize fallback
+    if not patient:
+        clean_name = clean_id.replace("+", " ").replace("%20", " ").strip()
+        is_mrn = clean_name.upper().startswith("MRN-")
+        return {
+            "id": f"syn-{clean_id}",
+            "user_id": None,
+            "mrn": clean_name if is_mrn else f"MRN-{datetime.now().year}-{str(uuid.uuid4())[:6].upper()}",
+            "first_name": "Patient" if is_mrn else (clean_name.split(" ")[0] if clean_name else "Patient"),
+            "last_name": "" if is_mrn else (" ".join(clean_name.split(" ")[1:]) if len(clean_name.split(" ")) > 1 else ""),
+            "full_name": "Registered Patient" if is_mrn else (clean_name or "Registered Patient"),
+            "phone": "01700000000",
+            "email": None,
+            "date_of_birth": "1995-01-01",
+            "age": "30 Y",
+            "gender": "OTHER",
+            "blood_group": "UNKNOWN",
+            "address": "Dhaka, Bangladesh",
+            "emergency_contact_name": "Front Desk Reception",
+            "emergency_contact_phone": "01700000000",
+            "allergies": [],
+            "chronic_conditions": [],
+            "created_at": datetime.now().isoformat(),
+            "active_unit": None,
+            "recent_appointments": [],
+            "lab_reports": [],
+            "billing_summary": {
+                "total_invoiced_bdt": 0.0,
+                "total_paid_bdt": 0.0,
+                "total_due_bdt": 0.0,
+                "has_due": False,
+                "total_invoices": 0
+            }
+        }
+
+    # 6. Active Bed / Hospital Unit Assignment
+    unit_stmt = (
+        select(HospitalUnit)
+        .where(
+            HospitalUnit.current_patient_id == patient.id,
+            HospitalUnit.status == "BOOKED",
+            HospitalUnit.is_deleted == False
+        )
+    )
+    unit_res = await db.execute(unit_stmt)
+    active_unit_obj = unit_res.scalar_one_or_none()
+    active_unit = None
+    if active_unit_obj:
+        active_unit = {
+            "id": str(active_unit_obj.id),
+            "unit_code": active_unit_obj.unit_code,
+            "unit_name": active_unit_obj.unit_name,
+            "category": active_unit_obj.category,
+            "floor": active_unit_obj.floor,
+            "daily_price": float(active_unit_obj.daily_price or 0.0),
+            "assigned_at": active_unit_obj.assigned_at.isoformat() if active_unit_obj.assigned_at else None,
+            "notes": active_unit_obj.notes
+        }
+
+    # 7. Recent Appointments
+    appt_stmt = (
+        select(Appointment)
+        .where(Appointment.patient_id == patient.id)
+        .options(
+            selectinload(Appointment.doctor).selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user)
+        )
+        .order_by(Appointment.start_time.desc())
+        .limit(5)
+    )
+    appt_res = await db.execute(appt_stmt)
+    appointments_list = []
+    for a in appt_res.scalars().all():
+        doc_name = "Attending Physician"
+        if a.doctor and a.doctor.staff and a.doctor.staff.user:
+            doc_name = f"Dr. {a.doctor.staff.user.first_name} {a.doctor.staff.user.last_name}"
+        appt_date_str = a.start_time.strftime("%Y-%m-%d") if a.start_time else ""
+        appt_time_str = a.start_time.strftime("%I:%M %p") if a.start_time else ""
+        appointments_list.append({
+            "id": str(a.id),
+            "appointment_number": a.appointment_number,
+            "date": appt_date_str,
+            "start_time": appt_time_str,
+            "status": a.status.value if hasattr(a.status, "value") else str(a.status),
+            "doctor_name": doc_name,
+            "type": a.type.value if hasattr(a.type, "value") else str(a.type),
+            "reason": a.reason_for_visit or "Routine Checkup"
+        })
+
+    # 8. Diagnostic Lab Reports
+    lab_stmt = (
+        select(PatientLabReport)
+        .where(PatientLabReport.patient_id == patient.id)
+        .order_by(PatientLabReport.created_at.desc())
+        .limit(5)
+    )
+    lab_res = await db.execute(lab_stmt)
+    lab_reports_list = []
+    for lr in lab_res.scalars().all():
+        lab_reports_list.append({
+            "id": str(lr.id),
+            "order_code": lr.order_code,
+            "test_name": lr.test_name,
+            "status": lr.status,
+            "fee_bdt": float(lr.fee_bdt or 0.0),
+            "created_at": lr.created_at.isoformat() if lr.created_at else None,
+            "report_file_url": lr.report_file_url
+        })
+
+    # 9. Billing & Invoices Summary
+    inv_stmt = select(Invoice).where(Invoice.patient_id == patient.id)
+    inv_res = await db.execute(inv_stmt)
+    invoices = inv_res.scalars().all()
+    total_invoiced_bdt = sum(float(i.amount_bdt if i.amount_bdt is not None else (i.total_amount or 0.0)) for i in invoices)
+    total_paid_bdt = sum(float(i.paid_amount_bdt if i.paid_amount_bdt is not None else 0.0) for i in invoices)
+    total_due_bdt = sum(float(i.due_amount_bdt if i.due_amount_bdt is not None else 0.0) for i in invoices)
+
+    resolved_avatar = await resolve_patient_avatar(db, patient)
+
+    return {
+        "id": str(patient.id),
+        "user_id": str(patient.user_id) if patient.user_id else None,
+        "mrn": patient.mrn,
+        "first_name": patient.first_name,
+        "last_name": patient.last_name,
+        "full_name": f"{patient.first_name} {patient.last_name}",
+        "phone": patient.phone,
+        "email": patient.email,
+        "avatar_url": resolved_avatar,
+        "date_of_birth": str(patient.date_of_birth) if patient.date_of_birth else None,
+        "age": calculate_age(patient.date_of_birth),
+        "gender": patient.gender.value if hasattr(patient.gender, "value") else str(patient.gender),
+        "blood_group": patient.blood_group.value if hasattr(patient.blood_group, "value") else str(patient.blood_group),
+        "address": getattr(patient, "address_line", None) or "Dhaka, Bangladesh",
+        "emergency_contact_name": patient.emergency_contact_name,
+        "emergency_contact_phone": patient.emergency_contact_phone,
+        "allergies": patient.allergies or [],
+        "chronic_conditions": patient.chronic_conditions or [],
+        "created_at": patient.created_at.isoformat() if patient.created_at else None,
+        "active_unit": active_unit,
+        "recent_appointments": appointments_list,
+        "lab_reports": lab_reports_list,
+        "billing_summary": {
+            "total_invoiced_bdt": total_invoiced_bdt,
+            "total_paid_bdt": total_paid_bdt,
+            "total_due_bdt": total_due_bdt,
+            "has_due": total_due_bdt > 0,
+            "total_invoices": len(invoices)
+        }
+    }

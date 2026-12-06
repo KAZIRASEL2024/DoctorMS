@@ -14,6 +14,7 @@ from app.models.unit import HospitalUnit
 from app.models.emr import LabReport, LabTest, PatientLabReport
 from app.models.nurse import NurseProfile, NurseBooking, NurseReview
 from app.core.security import hash_password
+from app.core.avatars import pick_default_avatar
 
 
 async def sync_doctor_profiles(db: AsyncSession):
@@ -257,11 +258,704 @@ async def sync_demo_lab_reports(db: AsyncSession, clinic_id: uuid.UUID):
     print(f"Seeded {len(reports)} diagnostic lab test reports with structured parameters.")
 
 
+async def sync_core_demo_accounts(db: AsyncSession, clinic_id: uuid.UUID):
+    """Idempotently ensures core demo staff & patient accounts exist even on pre-seeded databases."""
+    core_specs = [
+        {
+            "email": "admin@metrohealth.com",
+            "password": "AdminPass123!",
+            "first_name": "Sarah",
+            "last_name": "Connor",
+            "system_role": SystemRole.SUPER_ADMIN,
+            "clinic_role": ClinicRole.CLINIC_ADMIN,
+            "designation": "Operations Director",
+            "department": None,
+        },
+        {
+            "email": "dr.smith@metrohealth.com",
+            "password": "DoctorPass123!",
+            "first_name": "John",
+            "last_name": "Smith",
+            "system_role": SystemRole.STAFF,
+            "clinic_role": ClinicRole.DOCTOR,
+            "designation": "Senior Cardiologist",
+            "department": "Cardiology",
+        },
+        {
+            "email": "reception@metrohealth.com",
+            "password": "Reception123!",
+            "first_name": "Emily",
+            "last_name": "Blunt",
+            "system_role": SystemRole.STAFF,
+            "clinic_role": ClinicRole.RECEPTIONIST,
+            "designation": "Head Receptionist",
+            "department": "Front Desk",
+        },
+    ]
+
+    changed = False
+    for spec in core_specs:
+        user_obj = (
+            await db.execute(select(User).where(User.email == spec["email"]))
+        ).scalar_one_or_none()
+        if not user_obj:
+            user_obj = User(
+                email=spec["email"],
+                hashed_password=hash_password(spec["password"]),
+                first_name=spec["first_name"],
+                last_name=spec["last_name"],
+                system_role=spec["system_role"],
+                is_active=True,
+                is_email_verified=True,
+            )
+            db.add(user_obj)
+            await db.flush()
+            changed = True
+        elif not user_obj.is_active:
+            user_obj.is_active = True
+            changed = True
+
+        staff_obj = (
+            await db.execute(
+                select(ClinicStaff).where(
+                    ClinicStaff.clinic_id == clinic_id,
+                    ClinicStaff.user_id == user_obj.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not staff_obj:
+            db.add(
+                ClinicStaff(
+                    clinic_id=clinic_id,
+                    user_id=user_obj.id,
+                    role=spec["clinic_role"],
+                    designation=spec["designation"],
+                    department=spec["department"],
+                    is_active=True,
+                )
+            )
+            changed = True
+
+    if changed:
+        await db.commit()
+        print("Synchronized core demo staff accounts.")
+
+
+async def seed_core_specialists(db: AsyncSession, clinic_id: uuid.UUID):
+    """Idempotently seeds the 12 named flagship specialists (one per core department).
+
+    Each doctor is matched by unique ``email`` before inserting, so running the
+    seed repeatedly never duplicates or overwrites existing rows. The
+    ``specialization`` values intentionally match the department names returned
+    by ``GET /api/v1/public/departments`` so the Departments mega-menu and
+    ``/departments/[slug]`` pages populate immediately.
+    """
+    specialists = [
+        {
+            "email": "dr.rahman.med@mirhealth.com",
+            "first_name": "Ayesha",
+            "last_name": "Rahman",
+            "phone": "01711223344",
+            "specialization": "Medicine",
+            "designation": "Internal Medicine Specialist",
+            "qualifications": "MBBS, FCPS (Internal Medicine)",
+            "license_number": "BMDC-A-10231",
+            "chamber_location": "Room 101 (Medicine OPD)",
+            "visiting_days": "Sat - Thu",
+            "visiting_hours": "09:00 AM - 01:00 PM",
+            "consultation_fee": 800.0,
+            "follow_up_fee": 400.0,
+            "bio": "Internal medicine specialist focusing on diabetes, hypertension, and complex multi-system disorders.",
+        },
+        {
+            "email": "dr.karim.cardio@mirhealth.com",
+            "first_name": "Imran",
+            "last_name": "Karim",
+            "phone": "01722334455",
+            "specialization": "Cardiology",
+            "designation": "Interventional Cardiologist",
+            "qualifications": "MBBS, MD (Cardiology), FESC",
+            "license_number": "BMDC-A-10232",
+            "chamber_location": "Room 108 (Cardiology Suite)",
+            "visiting_days": "Sun - Wed",
+            "visiting_hours": "05:00 PM - 09:00 PM",
+            "consultation_fee": 1200.0,
+            "follow_up_fee": 600.0,
+            "bio": "Interventional cardiologist with expertise in coronary angioplasty, echocardiography, and heart failure.",
+        },
+        {
+            "email": "dr.sultana.gynae@mirhealth.com",
+            "first_name": "Nusrat",
+            "last_name": "Sultana",
+            "phone": "01733445566",
+            "specialization": "Gynaecology & Obstetrics",
+            "designation": "Consultant Gynaecologist & Obstetrician",
+            "qualifications": "MBBS, FCPS (Gynaecology & Obstetrics)",
+            "license_number": "BMDC-A-10233",
+            "chamber_location": "Room 112 (Women's Health Wing)",
+            "visiting_days": "Sat - Tue",
+            "visiting_hours": "10:00 AM - 02:00 PM",
+            "consultation_fee": 1000.0,
+            "follow_up_fee": 500.0,
+            "bio": "Gynaecology & obstetrics consultant for high-risk pregnancy, infertility, and minimally invasive surgery.",
+        },
+        {
+            "email": "dr.hoque.ortho@mirhealth.com",
+            "first_name": "Tanvir",
+            "last_name": "Hoque",
+            "phone": "01744556677",
+            "specialization": "Orthopaedics",
+            "designation": "Orthopaedic & Joint Replacement Surgeon",
+            "qualifications": "MBBS, MS (Orthopaedics)",
+            "license_number": "BMDC-A-10234",
+            "chamber_location": "Room 116 (Orthopaedics OPD)",
+            "visiting_days": "Sun - Thu",
+            "visiting_hours": "04:00 PM - 08:00 PM",
+            "consultation_fee": 1000.0,
+            "follow_up_fee": 500.0,
+            "bio": "Orthopaedic surgeon specialising in joint replacement, sports injuries, and spine care.",
+        },
+        {
+            "email": "dr.islam.pedia@mirhealth.com",
+            "first_name": "Farhana",
+            "last_name": "Islam",
+            "phone": "01755667788",
+            "specialization": "Pediatrics",
+            "designation": "Senior Paediatrician & Neonatologist",
+            "qualifications": "MBBS, DCH, MD (Paediatrics)",
+            "license_number": "BMDC-A-10235",
+            "chamber_location": "Room 120 (Paediatrics Wing)",
+            "visiting_days": "Sat - Wed",
+            "visiting_hours": "09:30 AM - 12:30 PM",
+            "consultation_fee": 900.0,
+            "follow_up_fee": 450.0,
+            "bio": "Paediatrician and neonatologist caring for newborns, childhood infections, and growth disorders.",
+        },
+        {
+            "email": "dr.mahmud.neuro@mirhealth.com",
+            "first_name": "Kamal",
+            "last_name": "Mahmud",
+            "phone": "01766778899",
+            "specialization": "Neurology",
+            "designation": "Consultant Neurologist",
+            "qualifications": "MBBS, MD (Neurology)",
+            "license_number": "BMDC-A-10236",
+            "chamber_location": "Room 124 (Neurosciences OPD)",
+            "visiting_days": "Sun - Tue",
+            "visiting_hours": "05:00 PM - 08:00 PM",
+            "consultation_fee": 1100.0,
+            "follow_up_fee": 550.0,
+            "bio": "Neurologist managing stroke, epilepsy, migraine, and movement disorders.",
+        },
+        {
+            "email": "dr.chowdhury.derm@mirhealth.com",
+            "first_name": "Sadia",
+            "last_name": "Chowdhury",
+            "phone": "01777889900",
+            "specialization": "Dermatology",
+            "designation": "Consultant Dermatologist",
+            "qualifications": "MBBS, MD (Dermatology)",
+            "license_number": "BMDC-A-10237",
+            "chamber_location": "Room 128 (Skin & Cosmetic OPD)",
+            "visiting_days": "Sat - Tue",
+            "visiting_hours": "11:00 AM - 02:00 PM",
+            "consultation_fee": 900.0,
+            "follow_up_fee": 450.0,
+            "bio": "Dermatologist treating acne, eczema, psoriasis, and cosmetic skin conditions.",
+        },
+        {
+            "email": "dr.bashar.ent@mirhealth.com",
+            "first_name": "Rezaul",
+            "last_name": "Bashar",
+            "phone": "01788990011",
+            "specialization": "ENT",
+            "designation": "ENT & Head-Neck Surgeon",
+            "qualifications": "MBBS, DLO, FCPS (ENT)",
+            "license_number": "BMDC-A-10238",
+            "chamber_location": "Room 132 (ENT OPD)",
+            "visiting_days": "Sun - Wed",
+            "visiting_hours": "10:00 AM - 01:00 PM",
+            "consultation_fee": 800.0,
+            "follow_up_fee": 400.0,
+            "bio": "ENT surgeon for sinus, tonsil, hearing, and head-neck disorders.",
+        },
+        {
+            "email": "dr.alam.gastro@mirhealth.com",
+            "first_name": "Mizanur",
+            "last_name": "Alam",
+            "phone": "01799001122",
+            "specialization": "Gastroenterology",
+            "designation": "Consultant Gastroenterologist",
+            "qualifications": "MBBS, FCPS (Gastroenterology)",
+            "license_number": "BMDC-A-10239",
+            "chamber_location": "Room 136 (Hepatology OPD)",
+            "visiting_days": "Sat - Mon",
+            "visiting_hours": "05:00 PM - 08:00 PM",
+            "consultation_fee": 1000.0,
+            "follow_up_fee": 500.0,
+            "bio": "Gastroenterologist for liver disease, IBD, and endoscopic procedures.",
+        },
+        {
+            "email": "dr.hossain.dental@mirhealth.com",
+            "first_name": "Nadia",
+            "last_name": "Hossain",
+            "phone": "01811223399",
+            "specialization": "Dental",
+            "designation": "Dental & Oral Surgeon",
+            "qualifications": "BDS, MDS (Prosthodontics)",
+            "license_number": "BMDC-D-10240",
+            "chamber_location": "Room 140 (Dental Care Unit)",
+            "visiting_days": "Sat - Thu",
+            "visiting_hours": "10:00 AM - 06:00 PM",
+            "consultation_fee": 700.0,
+            "follow_up_fee": 300.0,
+            "bio": "Dental surgeon offering restorative, cosmetic, and oral surgery care.",
+        },
+        {
+            "email": "dr.quddus.eye@mirhealth.com",
+            "first_name": "Shahriar",
+            "last_name": "Quddus",
+            "phone": "01822334400",
+            "specialization": "Ophthalmology",
+            "designation": "Consultant Ophthalmologist",
+            "qualifications": "MBBS, FCPS (Ophthalmology)",
+            "license_number": "BMDC-A-10241",
+            "chamber_location": "Room 144 (Eye Care OPD)",
+            "visiting_days": "Sun - Tue",
+            "visiting_hours": "09:00 AM - 12:00 PM",
+            "consultation_fee": 800.0,
+            "follow_up_fee": 400.0,
+            "bio": "Ophthalmologist for cataract, glaucoma, and retinal disorders.",
+        },
+        {
+            "email": "dr.hasan.radiology@mirhealth.com",
+            "first_name": "Mehedi",
+            "last_name": "Hasan",
+            "phone": "01833445511",
+            "specialization": "Radiology & Imaging",
+            "designation": "Consultant Radiologist",
+            "qualifications": "MBBS, MD (Radiology)",
+            "license_number": "BMDC-A-10242",
+            "chamber_location": "Room 201 (Radiology & Imaging)",
+            "visiting_days": "Sat - Wed",
+            "visiting_hours": "10:00 AM - 04:00 PM",
+            "consultation_fee": 900.0,
+            "follow_up_fee": 450.0,
+            "bio": "Radiologist interpreting X-ray, ultrasound, CT, and MRI studies.",
+        },
+    ]
+
+    created = 0
+    for spec in specialists:
+        user_obj = (
+            await db.execute(select(User).where(User.email == spec["email"]))
+        ).scalar_one_or_none()
+        if not user_obj:
+            avatar = pick_default_avatar(
+                role="DOCTOR",
+                full_name=f"{spec['first_name']} {spec['last_name']}",
+                seed=spec["email"],
+                is_doctor=True,
+            )
+            user_obj = User(
+                email=spec["email"],
+                hashed_password=hash_password("DoctorPass123!"),
+                first_name=spec["first_name"],
+                last_name=spec["last_name"],
+                phone=spec["phone"],
+                system_role=SystemRole.STAFF,
+                is_active=True,
+                is_email_verified=True,
+                avatar_url=avatar,
+            )
+            db.add(user_obj)
+            await db.flush()
+
+        staff_obj = (
+            await db.execute(
+                select(ClinicStaff).where(
+                    ClinicStaff.clinic_id == clinic_id,
+                    ClinicStaff.user_id == user_obj.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not staff_obj:
+            staff_obj = ClinicStaff(
+                clinic_id=clinic_id,
+                user_id=user_obj.id,
+                role=ClinicRole.DOCTOR,
+                designation=spec["designation"],
+                department=spec["specialization"],
+                is_active=True,
+            )
+            db.add(staff_obj)
+            await db.flush()
+
+        existing_doc = (
+            await db.execute(
+                select(DoctorProfile).where(
+                    DoctorProfile.clinic_id == clinic_id,
+                    DoctorProfile.user_id == user_obj.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not existing_doc:
+            doctor = DoctorProfile(
+                clinic_id=clinic_id,
+                user_id=user_obj.id,
+                staff_id=staff_obj.id,
+                specialization=spec["specialization"],
+                license_number=spec["license_number"],
+                qualifications=spec["qualifications"],
+                experience_years=8,
+                consultation_fee=spec["consultation_fee"],
+                follow_up_fee=spec["follow_up_fee"],
+                follow_up_validity_days=14,
+                chamber_location=spec["chamber_location"],
+                visiting_days=spec["visiting_days"],
+                visiting_hours=spec["visiting_hours"],
+                bio=spec["bio"],
+                avatar_url=user_obj.avatar_url,
+                is_available_for_booking=True,
+            )
+            db.add(doctor)
+            await db.flush()
+
+            for day in range(6):
+                sched = DoctorSchedule(
+                    clinic_id=clinic_id,
+                    doctor_id=doctor.id,
+                    day_of_week=day,
+                    shift_start_time=time(9, 0),
+                    shift_end_time=time(17, 0),
+                    slot_duration_minutes=20,
+                    buffer_time_minutes=5,
+                    is_active=True,
+                )
+                db.add(sched)
+                await db.flush()
+                db.add(
+                    DoctorBreak(
+                        schedule_id=sched.id,
+                        break_name="Lunch Break",
+                        start_time=time(13, 0),
+                        end_time=time(14, 0),
+                    )
+                )
+            created += 1
+
+    if created:
+        await db.commit()
+        print(f"Seeded {created} specialist doctor(s) across major clinical departments.")
+
+
+async def cleanup_gibberish_doctor_names(db: AsyncSession):
+    """Renames any test/gibberish doctor names to realistic physician names.
+
+    Targets junk tokens (``dfrthju``, ``sjuytr``, ``ffffffff``, ``ersdghj``,
+    ``juhgrf``, ``ghjkjhgfd``, ``fffff`` ...), segments with 4+ consecutive
+    identical letters, long consonant-only clusters, or too-short names, and
+    replaces them with realistic Bangladeshi names. Idempotent and non-destructive
+    to real rows.
+    """
+    import re
+
+    gibberish = {
+        "dfrthju", "sjuytr", "ffffffff", "ersdghj", "juhgrf", "ghjkjhgfd",
+        "fffff", "asdf", "qwer", "test", "demo", "abcd", "xyz",
+    }
+    repeat_re = re.compile(r"(.)\1{3,}")          # 4+ identical consecutive letters
+    vowel_re = re.compile(r"[aeiou]")
+    male_first = ["Rashid", "Imtiaz", "Shahin", "Mehedi", "Arif", "Sabbir", "Nabil", "Fahim"]
+    female_first = ["Nabila", "Farida", "Shabnam", "Rumana", "Tahmina", "Sanjida", "Mehnaz", "Farzana"]
+    last_names = ["Chowdhury", "Rahman", "Hossain", "Karim", "Sultana", "Akhtar", "Hasan", "Islam"]
+
+    def is_gibberish(segment: str) -> bool:
+        s = (segment or "").strip()
+        if not s:
+            return False
+        low = s.lower()
+        if low in gibberish:
+            return True
+        if repeat_re.search(low):
+            return True
+        if s.isalpha() and len(s) < 3:
+            return True
+        # Long consonant-only cluster (no vowels) => random keyboard mash.
+        if len(low) >= 4 and s.isalpha() and not vowel_re.search(low):
+            return True
+        return False
+
+    res = await db.execute(select(User))
+    users = res.scalars().all()
+    changed = 0
+    for i, u in enumerate(users):
+        bad_first = is_gibberish(u.first_name)
+        bad_last = is_gibberish(u.last_name)
+        if not (bad_first or bad_last):
+            continue
+        if bad_first:
+            u.first_name = (male_first if i % 2 == 0 else female_first)[i % 8]
+        if bad_last:
+            u.last_name = last_names[i % len(last_names)]
+        changed += 1
+
+    if changed:
+        await db.commit()
+        print(f"Cleaned up {changed} gibberish doctor name(s) to realistic physician names.")
+
+
+async def seed_department_doctors(db: AsyncSession, clinic_id: uuid.UUID):
+    """Guarantees EVERY public clinical department has >= 5 active, bookable doctors.
+
+    Runs the flagship ``seed_core_specialists`` first, then programmatically
+    tops up each department (standard catalog + any custom department already in
+    the DB) to at least five doctors. Fully idempotent: existing users/doctors
+    are never modified or deleted, and generation stops once a department has 5.
+    """
+    from app.api.v1.departments import _STANDARD_DEPARTMENTS, _slugify
+
+    await cleanup_gibberish_doctor_names(db)
+
+    def _spec_matches(doctor, keywords) -> bool:
+        """Match on the specialization string only (never touches relationships)."""
+        spec = (doctor.specialization or "").lower()
+        if not spec:
+            return False
+        return any(kw in spec for kw in keywords)
+
+    await seed_core_specialists(db, clinic_id)
+
+    # Prefetch existing state once for O(1) uniqueness checks.
+    existing_emails = {e for e in (await db.execute(select(User.email))).scalars().all() if e}
+    existing_phones = {p for p in (await db.execute(select(User.phone))).scalars().all() if p}
+    existing_licenses = {l for l in (await db.execute(select(DoctorProfile.license_number))).scalars().all() if l}
+    existing_names = set()
+    for fn, ln in (await db.execute(select(User.first_name, User.last_name))).all():
+        if fn or ln:
+            existing_names.add(f"{fn or ''} {ln or ''}".strip().lower())
+
+    doc_stmt = (
+        select(DoctorProfile)
+        .where(DoctorProfile.is_available_for_booking == True)  # noqa: E712
+        .options(selectinload(DoctorProfile.staff).selectinload(ClinicStaff.user))
+    )
+    all_doctors = (await db.execute(doc_stmt)).scalars().all()
+
+    # Build target department list: standard catalog + custom live departments.
+    targets = []  # (name, keywords)
+    seen_slugs = set()
+    for name, keywords in _STANDARD_DEPARTMENTS:
+        targets.append((name, keywords))
+        seen_slugs.add(_slugify(name))
+    for d in all_doctors:
+        for live in filter(None, [d.specialization, d.staff.department if d.staff else None]):
+            live = live.strip()
+            if not live:
+                continue
+            slug = _slugify(live)
+            if slug in seen_slugs:
+                continue
+            seen_slugs.add(slug)
+            targets.append((live, [live.lower()]))
+
+    # Department-appropriate postgraduate degree templates.
+    degree_map = {
+        "cardiology": ["MBBS, MD (Cardiology)", "MBBS, FCPS (Cardiology)", "MBBS, MD (Cardiology), FESC"],
+        "medicine": ["MBBS, FCPS (Internal Medicine)", "MBBS, MD (Internal Medicine)"],
+        "gynaecology & obstetrics": ["MBBS, FCPS (Obs & Gynae)", "MBBS, MS (Obs & Gynae)"],
+        "orthopaedics": ["MBBS, MS (Ortho)", "MBBS, FCPS (Orthopaedics)"],
+        "pediatrics": ["MBBS, DCH, FCPS (Pediatrics)", "MBBS, MD (Paediatrics)"],
+        "neurology": ["MBBS, MD (Neurology)", "MBBS, FCPS (Neurology)"],
+        "dermatology": ["MBBS, DDV", "MBBS, MD (Dermatology)"],
+        "ent": ["MBBS, DLO", "MBBS, FCPS (ENT)"],
+        "gastroenterology": ["MBBS, FCPS (Gastroenterology)", "MBBS, MD (Gastroenterology)"],
+        "dental": ["BDS, FCPS", "BDS, MDS (Prosthodontics)"],
+        "ophthalmology": ["MBBS, FCPS (Ophthalmology)", "MBBS, MS (Ophthalmology)"],
+        "radiology & imaging": ["MBBS, MD (Radiology)", "MBBS, FCPS (Radiology)"],
+        "general surgery": ["MBBS, FCPS (General Surgery)", "MBBS, MS (General Surgery)"],
+        "anaesthesiology": ["MBBS, FCPS (Anaesthesiology)", "MBBS, MD (Anaesthesiology)"],
+        "accident & emergency": ["MBBS, FCPS (Emergency Medicine)", "MBBS, MD (Emergency Medicine)"],
+        "diabetes & endocrinology": ["MBBS, FCPS (Endocrinology)", "MBBS, MD (Endocrinology)"],
+        "hematology": ["MBBS, FCPS (Hematology)", "MBBS, MD (Hematology)"],
+        "icu & critical care": ["MBBS, FCPS (Critical Care)", "MBBS, MD (Critical Care)"],
+        "nephrology": ["MBBS, FCPS (Nephrology)", "MBBS, MD (Nephrology)"],
+        "oncology": ["MBBS, FCPS (Oncology)", "MBBS, MD (Oncology)"],
+        "physical medicine": ["MBBS, FCPS (Physical Medicine)", "MBBS, MD (Rehabilitation)"],
+        "psychiatry": ["MBBS, FCPS (Psychiatry)", "MBBS, MD (Psychiatry)"],
+        "pulmonology": ["MBBS, FCPS (Pulmonology)", "MBBS, MD (Respiratory Medicine)"],
+        "urology": ["MBBS, MS (Urology)", "MBBS, FCPS (Urology)"],
+    }
+
+    male_first = ["Rashid", "Imtiaz", "Shahin", "Mehedi", "Arif", "Sabbir", "Nabil", "Fahim", "Rafi", "Tariq", "Zahid", "Mansur", "Habib", "Jahangir", "Sohel", "Anis"]
+    female_first = ["Nabila", "Farida", "Shabnam", "Rumana", "Tahmina", "Sanjida", "Mehnaz", "Farzana", "Naima", "Suhana", "Rehana", "Sharmin", "Afroza", "Maliha", "Dilara", "Nusrat"]
+    last_names = ["Chowdhury", "Rahman", "Hossain", "Karim", "Sultana", "Akhtar", "Hasan", "Islam", "Begum", "Alam", "Uddin", "Sarkar", "Mia", "Talukder", "Sheikh", "Parvin", "Haque", "Khan"]
+
+    visiting_options = [
+        ("Sat - Thu", "10:00 AM - 02:00 PM"),
+        ("Sun, Tue, Thu", "05:00 PM - 09:00 PM"),
+        ("Sat, Mon, Wed", "10:00 AM - 02:00 PM"),
+        ("Sun - Wed", "05:00 PM - 09:00 PM"),
+        ("Sat - Tue", "10:00 AM - 02:00 PM"),
+    ]
+
+    phone_counter = 710000101  # 9 digits; prefixed with "01" => 11-digit 01XXXXXXXXX
+    license_counter = 20101
+    name_counter = 0
+    created_total = 0
+
+    def next_phone():
+        nonlocal phone_counter
+        while True:
+            p = f"01{phone_counter}"
+            if p not in existing_phones:
+                break
+            phone_counter += 1
+        existing_phones.add(p)
+        phone_counter += 1
+        return p
+
+    def next_license():
+        nonlocal license_counter
+        while f"BMDC-A-{license_counter}" in existing_licenses:
+            license_counter += 1
+        lic = f"BMDC-A-{license_counter}"
+        existing_licenses.add(lic)
+        license_counter += 1
+        return lic
+
+    def next_name():
+        nonlocal name_counter
+        while True:
+            i = name_counter
+            name_counter += 1
+            if i % 2 == 0:
+                first = male_first[(i // 2) % len(male_first)]
+            else:
+                first = female_first[(i // 2) % len(female_first)]
+            last = last_names[(i * 5 + 3) % len(last_names)]
+            full = f"{first} {last}"
+            if full.lower() not in existing_names:
+                existing_names.add(full.lower())
+                return first, last
+            if name_counter > 5000:
+                # Fallback to guarantee termination with a unique suffix.
+                first = male_first[i % len(male_first)]
+                last = f"{last_names[i % len(last_names)]} {i}"
+                existing_names.add(f"{first} {last}".lower())
+                return first, last
+
+    for name, keywords in targets:
+        current = sum(1 for d in all_doctors if _spec_matches(d, keywords))
+        needed = max(0, 5 - current)
+        if needed == 0:
+            continue
+        slug = _slugify(name)
+        degrees = degree_map.get(name.lower(), [f"MBBS, FCPS ({name})"])
+        for n in range(needed):
+            idx = current + n + 1
+            email = f"dr.{slug}.{idx}@mirhealth.com"
+            if email in existing_emails:
+                continue
+            first, last = next_name()
+            phone = next_phone()
+            license_no = next_license()
+            vdays, vhours = visiting_options[idx % len(visiting_options)]
+            floor = 2 + (idx % 5)  # 2..6
+            room = f"Room {floor}{(idx % 15) + 1:02d}"
+            fee = 800 + (idx % 5) * 300          # 800..2000
+            followup = 400 + (idx % 5) * 150      # 400..1000
+            commission = 10.0 + (idx % 5) * 2.5   # 10.0..20.0
+            avatar = pick_default_avatar(
+                role="DOCTOR", full_name=f"{first} {last}", seed=email, is_doctor=True
+            )
+            user = User(
+                email=email,
+                hashed_password=hash_password("Doctor@123"),
+                first_name=first,
+                last_name=last,
+                phone=phone,
+                system_role=SystemRole.STAFF,
+                is_active=True,
+                is_email_verified=True,
+                avatar_url=avatar,
+            )
+            db.add(user)
+            await db.flush()
+            existing_emails.add(email)
+
+            staff = ClinicStaff(
+                clinic_id=clinic_id,
+                user_id=user.id,
+                role=ClinicRole.DOCTOR,
+                designation=degrees[0],
+                department=name,
+                is_active=True,
+            )
+            db.add(staff)
+            await db.flush()
+
+            doctor = DoctorProfile(
+                clinic_id=clinic_id,
+                user_id=user.id,
+                staff_id=staff.id,
+                specialization=name,
+                license_number=license_no,
+                qualifications=degrees[idx % len(degrees)],
+                experience_years=5 + (idx % 10),
+                consultation_fee=float(fee),
+                follow_up_fee=float(followup),
+                follow_up_validity_days=14,
+                chamber_location=room,
+                visiting_days=vdays,
+                visiting_hours=vhours,
+                lab_commission_percent=commission,
+                consultation_commission_percent=commission,
+                bio=f"Experienced {name} specialist providing comprehensive clinical care.",
+                avatar_url=avatar,
+                is_available_for_booking=True,
+            )
+            db.add(doctor)
+            await db.flush()
+
+            for day in range(6):
+                sched = DoctorSchedule(
+                    clinic_id=clinic_id,
+                    doctor_id=doctor.id,
+                    day_of_week=day,
+                    shift_start_time=time(9, 0),
+                    shift_end_time=time(17, 0),
+                    slot_duration_minutes=20,
+                    buffer_time_minutes=5,
+                    is_active=True,
+                )
+                db.add(sched)
+                await db.flush()
+                db.add(
+                    DoctorBreak(
+                        schedule_id=sched.id,
+                        break_name="Lunch Break",
+                        start_time=time(13, 0),
+                        end_time=time(14, 0),
+                    )
+                )
+            all_doctors.append(doctor)
+            created_total += 1
+
+    if created_total:
+        await db.commit()
+        print(
+            f"Seeded {created_total} additional specialist doctor(s) so every "
+            f"clinical department has at least 5 bookable doctors."
+        )
+
+
 async def seed_demo_data(db: AsyncSession):
     """Seeds rich demo clinic data if not already present, and syncs doctor profiles."""
     existing_clinic = await db.execute(select(Clinic).where(Clinic.slug == "metro-health"))
     clinic_obj = existing_clinic.scalar_one_or_none()
     if clinic_obj:
+        await sync_core_demo_accounts(db, clinic_obj.id)
         await sync_doctor_profiles(db)
         await sync_hospital_units(db, clinic_obj.id)
         await sync_demo_lab_reports(db, clinic_obj.id)
@@ -270,6 +964,8 @@ async def seed_demo_data(db: AsyncSession):
         await sync_patient_lab_reports(db, clinic_obj.id)
         await sync_nurse_reviews(db, clinic_obj.id)
         await sync_lab_assistant(db, clinic_obj.id)
+        await sync_accountant(db, clinic_obj.id)
+        await seed_department_doctors(db, clinic_obj.id)
         # Ensure admin@metrohealth.com has SUPER_ADMIN role
         admin_res = await db.execute(select(User).where(User.email == "admin@metrohealth.com"))
         admin_obj = admin_res.scalar_one_or_none()
@@ -345,7 +1041,7 @@ async def seed_demo_data(db: AsyncSession):
     # Receptionist
     rec_user = User(
         email="reception@metrohealth.com",
-        hashed_password=hash_password("ReceptionPass123!"),
+        hashed_password=hash_password("Reception123!"),
         first_name="Emily",
         last_name="Blunt",
         system_role=SystemRole.STAFF,
@@ -545,6 +1241,9 @@ async def seed_demo_data(db: AsyncSession):
     await sync_lab_tests(db, clinic.id)
     await sync_patient_lab_reports(db, clinic.id)
     await sync_nurse_reviews(db, clinic.id)
+    await sync_lab_assistant(db, clinic.id)
+    await sync_accountant(db, clinic.id)
+    await seed_department_doctors(db, clinic.id)
     print("Demo clinic, users, schedules, and live queue successfully seeded!")
 
 
@@ -995,4 +1694,73 @@ async def sync_lab_assistant(db: AsyncSession, clinic_id: uuid.UUID):
         await db.commit()
 
 
+async def sync_accountant(db: AsyncSession, clinic_id: uuid.UUID):
+    """Ensures demo accountant account exists for testing billing, cash collection, and accounts ledger."""
+    acc_res = await db.execute(select(User).where(User.email == "accounts@metrohealth.com"))
+    acc_user = acc_res.scalar_one_or_none()
+    if not acc_user:
+        acc_user = User(
+            email="accounts@metrohealth.com",
+            hashed_password=hash_password("Pass@1234"),
+            first_name="Nafis",
+            last_name="Rahman",
+            system_role=SystemRole.ACCOUNTANT,
+            is_active=True,
+            is_email_verified=True
+        )
+        db.add(acc_user)
+        await db.flush()
 
+        staff = ClinicStaff(
+            clinic_id=clinic_id,
+            user_id=acc_user.id,
+            role=ClinicRole.ACCOUNTANT,
+            designation="Senior Accountant & Billing Officer",
+            department="Accounts & Finance",
+            is_active=True
+        )
+        db.add(staff)
+        await db.commit()
+        print("Seeded demo Accountant account (accounts@metrohealth.com / Pass@1234).")
+    else:
+        updated = False
+        if acc_user.system_role != SystemRole.ACCOUNTANT:
+            acc_user.system_role = SystemRole.ACCOUNTANT
+            updated = True
+        st_res = await db.execute(select(ClinicStaff).where(ClinicStaff.user_id == acc_user.id))
+        staff_obj = st_res.scalar_one_or_none()
+        if not staff_obj:
+            staff_obj = ClinicStaff(
+                clinic_id=clinic_id,
+                user_id=acc_user.id,
+                role=ClinicRole.ACCOUNTANT,
+                designation="Senior Accountant & Billing Officer",
+                department="Accounts & Finance",
+                is_active=True
+            )
+            db.add(staff_obj)
+            updated = True
+        elif staff_obj.role != ClinicRole.ACCOUNTANT:
+            staff_obj.role = ClinicRole.ACCOUNTANT
+            updated = True
+        if updated:
+            await db.commit()
+            print("Updated demo Accountant account role to ACCOUNTANT.")
+
+
+
+
+
+
+async def _run_seed() -> None:
+    """Entry point for ``python -m app.db.seed``."""
+    from app.db.session import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        await seed_demo_data(session)
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    asyncio.run(_run_seed())

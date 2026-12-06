@@ -28,6 +28,8 @@ export const Navbar: React.FC = () => {
   const dashboardHomeHref =
     currentRole === "SUPER_ADMIN" || currentRole === "CLINIC_ADMIN" || currentRole === "ADMIN"
       ? "/dashboard/admin"
+      : currentRole === "ACCOUNTANT"
+      ? "/dashboard/accounts"
       : currentRole === "DOCTOR"
       ? "/dashboard/doctor"
       : currentRole === "NURSE"
@@ -47,25 +49,25 @@ export const Navbar: React.FC = () => {
         <button
           type="button"
           onClick={toggle}
-          className="lg:hidden p-2 text-slate-700 hover:text-slate-900 rounded-xl hover:bg-slate-100 active:bg-slate-200 transition shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center border border-slate-200 shadow-xs"
+          className="lg:hidden p-2 text-slate-700 hover:text-[var(--brand-primary)] rounded-xl hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] active:scale-[0.99] transition-all duration-150 cursor-pointer shrink-0 min-h-[40px] min-w-[40px] flex items-center justify-center border border-slate-200 shadow-xs"
           aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
         >
-          {mobileOpen ? <X className="w-5 h-5 text-slate-800" /> : <Menu className="w-5 h-5 text-slate-800" />}
+          {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
 
         {/* Desktop Sidebar Pin / Rail Toggle (lg+) */}
         <button
           type="button"
           onClick={togglePin}
-          className={`hidden lg:flex p-2 rounded-lg transition items-center justify-center border ${
+          className={`hidden lg:flex p-2 rounded-lg transition-all duration-150 cursor-pointer items-center justify-center border active:scale-[0.99] ${
             isPinned
-              ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-              : "text-slate-500 hover:text-slate-800 hover:bg-slate-100 border-slate-200"
+              ? "bg-[var(--brand-soft-tint)] text-[var(--brand-primary)] border-[var(--brand-primary)]/40 hover:brightness-95"
+              : "text-slate-500 hover:text-[var(--brand-primary)] hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] border-slate-200"
           }`}
           title={isPinned ? "Unpin sidebar (collapse to hover-rail)" : "Pin sidebar open"}
           aria-label={isPinned ? "Unpin sidebar" : "Pin sidebar"}
         >
-          <Pin className={`w-4 h-4 transition-transform ${isPinned ? "rotate-45 text-emerald-600" : "text-slate-500"}`} />
+          <Pin className={`w-4 h-4 transition-transform ${isPinned ? "rotate-45 text-[var(--brand-primary)]" : ""}`} />
         </button>
 
         {/* Dynamic Hospital / Clinic Branding */}
@@ -127,7 +129,7 @@ export const Navbar: React.FC = () => {
         {/* User Info & Profile Link */}
         <Link
           href={profileHref}
-          className="flex items-center gap-2 p-1 sm:p-1.5 rounded-lg hover:bg-slate-50 transition shrink-0"
+          className="flex items-center gap-2 p-1 sm:p-1.5 rounded-lg border border-transparent hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)]/40 hover:text-[var(--brand-primary)] transition-all duration-150 cursor-pointer shrink-0 group"
           title="View & Edit Profile"
         >
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs overflow-hidden shrink-0">

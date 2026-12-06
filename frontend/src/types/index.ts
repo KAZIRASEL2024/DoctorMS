@@ -5,6 +5,7 @@ export type SystemRole =
   | 'NURSE'
   | 'RECEPTIONIST'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | 'PATIENT'
   | string;
@@ -15,6 +16,7 @@ export type ClinicRole =
   | 'RECEPTIONIST'
   | 'NURSE'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | string;
 
@@ -25,6 +27,7 @@ export type UserRole =
   | 'NURSE'
   | 'RECEPTIONIST'
   | 'LAB_ASSISTANT'
+  | 'ACCOUNTANT'
   | 'STAFF'
   | 'PATIENT'
   | 'CLINIC_ADMIN'
@@ -142,6 +145,7 @@ export interface Patient {
   allergies: string[];
   chronic_conditions: string[];
   notes?: string;
+  avatar_url?: string | null;
   lab_reports_count?: number;
   created_at: string;
 }
@@ -226,6 +230,7 @@ export interface DoctorProfile {
   visiting_days?: string;
   visiting_hours?: string;
   consultation_fee: number;
+  consultation_fee_bdt?: number;
   follow_up_fee: number;
   is_available_for_booking: boolean;
   current_status?: string;
@@ -265,6 +270,26 @@ export interface QueueToken {
   consultation_start_time?: string;
 }
 
+export interface ReferralMedicationItem {
+  medicine_id?: string | null;
+  medicine_name: string;
+  generic_name?: string | null;
+  dosage?: string;
+  frequency?: string;
+  duration?: string;
+  meal_timing?: string;
+  instructions?: string | null;
+}
+
+export interface ReferralLabTestItem {
+  lab_test_id?: string | null;
+  test_name: string;
+  test_code?: string | null;
+  category?: string | null;
+  fee_bdt?: number;
+  notes?: string | null;
+}
+
 export interface Appointment {
   id: string;
   clinic_id: string;
@@ -273,6 +298,8 @@ export interface Appointment {
   appointment_number: string;
   appointment_type: AppointmentType;
   status: AppointmentStatus;
+  scheduled_date?: string;
+  time_slot?: string;
   start_time: string;
   end_time: string;
   reason_for_visit?: string;
@@ -290,6 +317,24 @@ export interface Appointment {
   chamber_location?: string;
   serial_number?: number;
   serial_code?: string;
+  payment_status?: string;
+  paid_amount?: number;
+  payment_method?: string;
+  transaction_ref?: string;
+  consultation_fee_bdt?: number;
+  is_referral?: boolean;
+  referred_by_doctor_id?: string | null;
+  referred_by_doctor_name?: string | null;
+  referral_reason?: string | null;
+  carried_forward_prescription_id?: string | null;
+  patient_condition_badge?: string | null;
+  carried_forward_diagnosis?: string | null;
+  carried_forward_symptoms?: string | null;
+  carried_forward_vitals?: Record<string, any> | null;
+  carried_forward_bed_assignment?: string | null;
+  carried_forward_advice?: string | null;
+  carried_forward_medications?: ReferralMedicationItem[];
+  carried_forward_lab_tests?: ReferralLabTestItem[];
   patient?: any;
   queue_token?: QueueToken;
   created_at: string;
@@ -309,6 +354,10 @@ export interface AvailableSlotsResponse {
   slots: TimeSlot[];
 }
 
+export interface BookedSlotsResponse {
+  booked_slots: string[];
+}
+
 export interface LiveQueueItem {
   token_id: string;
   token_code: string;
@@ -319,6 +368,84 @@ export interface LiveQueueItem {
   status: 'WAITING' | 'CALLED' | 'WITH_DOCTOR' | 'COMPLETED' | 'SKIPPED';
   wait_time_minutes: number;
   check_in_time: string;
+}
+
+export interface PublicDoctorSummary {
+  id: string;
+  user_id: string;
+  name: string;
+  specialty: string;
+  chamber_room?: string | null;
+  visiting_hours?: string | null;
+  consultation_fee?: number | null;
+}
+
+export interface PublicQueueToken {
+  token_id: string;
+  token_code: string;
+  token_number: number;
+  appointment_id: string;
+  patient_display_name: string;
+  time_slot?: string | null;
+  status: 'IN_CONSULTATION' | 'NEXT' | 'WAITING' | 'COMPLETED';
+  wait_time_minutes: number;
+}
+
+export interface PublicDoctorQueueResponse {
+  doctors: PublicDoctorSummary[];
+  selected_doctor: PublicDoctorSummary | null;
+  now_serving_token: string | null;
+  total_queued: number;
+  queue_date: string;
+  queue: PublicQueueToken[];
+}
+
+export interface DoctorQueueToken {
+  token_id: string;
+  token_code: string;
+  token_number: number;
+  appointment_id: string;
+  patient_display_name: string;
+  patient_mrn?: string | null;
+  patient_phone?: string | null;
+  time_slot?: string | null;
+  status: string;
+  wait_time_minutes: number;
+  check_in_time?: string | null;
+}
+
+export interface DoctorQueueResponse {
+  doctor_id: string;
+  doctor_name: string;
+  chamber_room?: string | null;
+  queue_date: string;
+  now_serving_token: string | null;
+  total_queued: number;
+  queue: DoctorQueueToken[];
+}
+
+export interface PatientQueueAppointment {
+  appointment_id: string;
+  appointment_number: string;
+  doctor_id: string;
+  doctor_name: string;
+  doctor_specialty?: string | null;
+  chamber_room?: string | null;
+  queue_date: string;
+  time_slot?: string | null;
+  status: string;
+  my_token_number?: number | null;
+  token_code?: string | null;
+  now_serving_token?: string | null;
+  patients_ahead: number;
+  estimated_wait_minutes: number;
+  queue: DoctorQueueToken[];
+}
+
+export interface PatientQueueResponse {
+  patient_id: string;
+  patient_name: string;
+  appointments: PatientQueueAppointment[];
 }
 
 export interface HospitalUnit {

@@ -609,13 +609,13 @@ export default function DoctorSchedulePage() {
           ) : (
             <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0 rounded-2xl border border-slate-200">
               <table className="min-w-[650px] w-full text-left text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <thead className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
                   <tr>
-                    <th className="py-3 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">Leave Date Range</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Duration</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Reason</th>
-                    <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                    <th className="py-3 px-4 text-right whitespace-nowrap">Requested On</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">Leave Date Range</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">Duration</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">Reason</th>
+                    <th className="py-3.5 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-3.5 px-4 text-right whitespace-nowrap">Requested On</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -624,7 +624,7 @@ export default function DoctorSchedulePage() {
                     const isRejected = l.status === "REJECTED" || l.status === "Rejected";
 
                     return (
-                      <tr key={l.id} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={l.id} className="interactive-row transition-colors duration-150">
                         <td className="py-3.5 px-4 font-mono font-bold text-slate-900 whitespace-nowrap sticky left-0 bg-white z-10 shadow-xs">
                           {l.start_date} <span className="text-slate-400">→</span> {l.end_date}
                         </td>

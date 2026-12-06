@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { Patient, LabReport } from "@/types";
@@ -32,10 +32,14 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { BackButton } from "@/components/ui/back-button";
+import { useProfilePreview } from "@/context/profile-preview-context";
+import { resolveImageUrl } from "@/lib/utils";
 
 export default function PatientsListPage() {
   const queryClient = useQueryClient();
+  const { openPatientProfile } = useProfilePreview();
   const [search, setSearch] = useState("");
+  const [bloodGroupFilter, setBloodGroupFilter] = useState<string>("All");
   const [selectedPatientId, setSelectedPatientId] = useState<string | null>(null);
   const [showAddLabModal, setShowAddLabModal] = useState(false);
 
@@ -55,12 +59,39 @@ export default function PatientsListPage() {
 
   // Fetch Patients (Server automatically scopes to logged-in Doctor's patients or Super Admin's all clinic patients)
   const { data: patients = [], isLoading } = useQuery({
-    queryKey: ["patients", search],
+    queryKey: ["patients"],
     queryFn: () =>
       apiClient<Patient[]>("/patients", {
-        params: { search: search || undefined, limit: 50 },
+        params: { limit: 100 },
       }),
   });
+
+  const bloodGroupOptions = useMemo(() => {
+    const groups = new Set<string>();
+    patients.forEach((p) => {
+      const bg = (p.blood_group || "").trim();
+      if (bg && bg !== "UNKNOWN") groups.add(bg);
+    });
+    return ["All", ...Array.from(groups).sort()];
+  }, [patients]);
+
+  const filteredPatients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return patients.filter((p) => {
+      if (bloodGroupFilter !== "All" && (p.blood_group || "").toUpperCase() !== bloodGroupFilter.toUpperCase()) {
+        return false;
+      }
+      if (!q) return true;
+      const fullName = `${p.first_name || ""} ${p.last_name || ""}`.toLowerCase();
+      return (
+        fullName.includes(q) ||
+        (p.mrn || "").toLowerCase().includes(q) ||
+        (p.phone || "").toLowerCase().includes(q) ||
+        (p.email || "").toLowerCase().includes(q) ||
+        (p.blood_group || "").toLowerCase().includes(q)
+      );
+    });
+  }, [patients, search, bloodGroupFilter]);
 
   // Fetch Clinical Summary when a patient is selected for "View"
   const {
@@ -147,7 +178,7 @@ export default function PatientsListPage() {
         </div>
         <Link
           href="/dashboard/patients/new"
-          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold flex items-center gap-2 shadow-sm transition"
+          className="btn-brand-primary px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-semibold flex items-center gap-2 shadow-sm hover:brightness-110 hover:shadow-md active:scale-[0.99] transition-all duration-150 cursor-pointer"
         >
           <UserPlus className="w-4 h-4" /> Register New Patient
         </Link>
@@ -155,69 +186,163 @@ export default function PatientsListPage() {
 
       {/* Patients Table Card */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        {/* Search Bar */}
-        <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
-          <div className="relative w-80">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Patient Name, Phone, or MRN..."
-              className="w-full pl-9 pr-4 py-1.5 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500"
-            />
+        {/* Search Bar & Blood Group Filter Pills */}
+        <div className="p-4 border-b border-slate-100 bg-slate-50/80 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by Patient Name, MRN, Phone (01...), Email, or Blood Group..."
+                className="w-full pl-9 pr-8 py-2 bg-white border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 rounded-full"
+                  title="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <span className="text-xs text-slate-600 font-medium tabular-nums">
+              Showing <strong className="text-slate-900">{filteredPatients.length}</strong> of{" "}
+              <strong className="text-slate-900">{patients.length}</strong> patients
+            </span>
           </div>
-          <span className="text-xs text-slate-600 font-medium">
-            Total Patients Under Care: <strong className="text-slate-900">{patients.length}</strong>
-          </span>
+
+          {bloodGroupOptions.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {bloodGroupOptions.map((bg) => (
+                <button
+                  key={bg}
+                  type="button"
+                  onClick={() => setBloodGroupFilter(bg)}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                    bloodGroupFilter === bg
+                      ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-emerald-50 hover:text-emerald-800"
+                  }`}
+                >
+                  {bg === "All" ? "All Blood Groups" : bg}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {isLoading ? (
-          <div className="py-12 text-center text-sm text-slate-400">Loading patients directory...</div>
+          <div className="py-12 text-center text-sm text-slate-500">Loading patients directory...</div>
         ) : patients.length === 0 ? (
-          <div className="py-16 text-center text-sm text-slate-400">
+          <div className="py-16 text-center text-sm text-slate-500">
             <User className="w-10 h-10 text-slate-300 mx-auto mb-2" />
             <div className="font-semibold text-slate-700">No patients under active care found</div>
-            <p className="text-xs text-slate-400 mt-1">
+            <p className="text-xs text-slate-500 mt-1">
               Patients will appear here once they book an appointment, consult, or receive a prescription from you.
             </p>
+          </div>
+        ) : filteredPatients.length === 0 ? (
+          <div className="py-14 text-center space-y-2.5">
+            <div className="font-semibold text-slate-700 text-sm">No patients match your search or blood group filter.</div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setBloodGroupFilter("All");
+              }}
+              className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition cursor-pointer"
+            >
+              Reset Filters
+            </button>
           </div>
         ) : (
           <div className="w-full overflow-x-auto -mx-4 px-4 sm:mx-0 sm:px-0">
             <table className="min-w-[750px] w-full text-left text-sm">
               <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold uppercase tracking-wider text-slate-600 whitespace-nowrap">
-                  <th className="py-3 px-4 whitespace-nowrap sticky left-0 bg-slate-50 z-10 shadow-xs">MRN</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Patient Name</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Gender & DOB</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Blood Group</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Contact Phone</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Allergies</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                <tr className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-800 whitespace-nowrap">
+                  <th className="py-3.5 px-4 whitespace-nowrap sticky left-0 bg-slate-100 z-10 shadow-xs">MRN</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Patient Name</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Gender & DOB</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Blood Group</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Contact Phone</th>
+                  <th className="py-3.5 px-4 whitespace-nowrap">Allergies</th>
+                  <th className="py-3.5 px-4 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
             <tbody className="divide-y divide-slate-100">
-              {patients.map((p) => {
+              {filteredPatients.map((p) => {
                 const labCount = p.lab_reports_count || 0;
                 return (
-                  <tr key={p.id} className="hover:bg-slate-50/80">
-                    <td className="py-3.5 px-4 tabular-nums font-bold text-emerald-700 text-xs sticky left-0 bg-white z-10 shadow-xs">{p.mrn}</td>
+                  <tr key={p.id} className="interactive-row transition-colors duration-150">
+                    <td className="py-3.5 px-4 tabular-nums font-bold text-emerald-700 text-xs sticky left-0 bg-white z-10 shadow-xs">
+                      <button
+                        onClick={() =>
+                          openPatientProfile(p.id, {
+                            name: `${p.first_name} ${p.last_name}`.trim(),
+                            mrn: p.mrn,
+                            phone: p.phone,
+                            email: p.email,
+                            gender: p.gender,
+                            blood_group: p.blood_group,
+                          })
+                        }
+                        className="clickable-trigger text-left cursor-pointer"
+                        title="Click to view Patient Profile"
+                      >
+                        {p.mrn}
+                      </button>
+                    </td>
                     <td className="py-3.5 px-4">
-                      <div className="font-semibold text-slate-900">
-                        {p.first_name} {p.last_name}
-                      </div>
-                      <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
-                        <Mail className="w-3 h-3 text-slate-500 shrink-0" />
-                        <span className="truncate">{p.email || "No login email"}</span>
-                      </div>
-                      {labCount > 0 && (
-                        <div className="mt-1">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <FlaskConical className="w-3 h-3 text-emerald-600" />
-                            {labCount} Lab Report{labCount > 1 ? "s" : ""}
-                          </span>
+                      <div className="flex items-center gap-3">
+                        {p.avatar_url ? (
+                          <img
+                            src={resolveImageUrl(p.avatar_url)}
+                            alt={`${p.first_name} ${p.last_name}`}
+                            className="w-10 h-10 rounded-full object-cover border border-slate-200 shrink-0"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLImageElement).style.display = "none";
+                            }}
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-bold text-sm border border-emerald-200 shrink-0">
+                            {(p.first_name?.[0] || "") + (p.last_name?.[0] || "") || "P"}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <button
+                            onClick={() =>
+                              openPatientProfile(p.id, {
+                                name: `${p.first_name} ${p.last_name}`.trim(),
+                                mrn: p.mrn,
+                                phone: p.phone,
+                                email: p.email,
+                                gender: p.gender,
+                                blood_group: p.blood_group,
+                              })
+                            }
+                            className="clickable-trigger font-semibold text-slate-900 cursor-pointer text-left block truncate"
+                            title="Click to view Patient Profile"
+                          >
+                            {p.first_name} {p.last_name}
+                          </button>
+                          <div className="text-xs text-slate-600 flex items-center gap-1.5 mt-0.5">
+                            <Mail className="w-3 h-3 text-slate-500 shrink-0" />
+                            <span className="truncate">{p.email || "No login email"}</span>
+                          </div>
+                          {labCount > 0 && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                <FlaskConical className="w-3 h-3 text-emerald-600" />
+                                {labCount} Lab Report{labCount > 1 ? "s" : ""}
+                              </span>
+                            </div>
+                          )}
                         </div>
-                      )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-xs text-slate-600">
                       {p.gender} • {p.date_of_birth}
@@ -235,7 +360,7 @@ export default function PatientsListPage() {
                           {p.allergies.join(", ")}
                         </span>
                       ) : (
-                        <span className="text-slate-400">None reported</span>
+                        <span className="text-xs font-medium text-slate-600">None reported</span>
                       )}
                     </td>
                     <td className="py-3.5 px-4 text-right">
@@ -253,7 +378,7 @@ export default function PatientsListPage() {
                             });
                             setShowCredModal(true);
                           }}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200 transition cursor-pointer"
+                          className="btn-brand-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-100 text-slate-800 text-xs font-semibold rounded-xl border border-slate-200 transition-all duration-150 cursor-pointer"
                           title="Manage Login Email & Password"
                         >
                           <KeyRound className="w-3.5 h-3.5 text-emerald-600" />
@@ -261,7 +386,7 @@ export default function PatientsListPage() {
                         </button>
                         <button
                           onClick={() => setSelectedPatientId(p.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold rounded-xl border border-emerald-200 transition"
+                          className="btn-brand-secondary inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 text-emerald-700 text-xs font-semibold rounded-xl border border-emerald-200 transition-all duration-150 cursor-pointer"
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>View</span>
@@ -504,13 +629,13 @@ export default function PatientsListPage() {
                               {isExpanded && findings.length > 0 && (
                                 <div className="rounded-xl border border-slate-200 overflow-hidden text-xs">
                                   <table className="w-full text-left">
-                                    <thead className="bg-slate-100/80 text-[11px] font-bold text-slate-600 uppercase">
+                                    <thead className="bg-slate-100/90 border-b-2 border-slate-200 text-xs font-bold text-slate-800 uppercase tracking-wider">
                                       <tr>
-                                        <th className="py-2 px-3">Parameter</th>
-                                        <th className="py-2 px-3">Result</th>
-                                        <th className="py-2 px-3">Unit</th>
-                                        <th className="py-2 px-3">Normal Range</th>
-                                        <th className="py-2 px-3 text-right">Flag</th>
+                                        <th className="py-3.5 px-4 whitespace-nowrap">Parameter</th>
+                                        <th className="py-3.5 px-4 whitespace-nowrap">Result</th>
+                                        <th className="py-3.5 px-4 whitespace-nowrap">Unit</th>
+                                        <th className="py-3.5 px-4 whitespace-nowrap">Normal Range</th>
+                                        <th className="py-3.5 px-4 whitespace-nowrap text-right">Flag</th>
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100 bg-white">

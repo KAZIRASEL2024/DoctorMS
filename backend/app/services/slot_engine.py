@@ -10,6 +10,9 @@ from app.models.doctor import DoctorProfile, DoctorSchedule, DoctorLeave, LeaveS
 from app.models.appointment import Appointment, AppointmentStatus
 from app.schemas.doctor import TimeSlot, AvailableSlotsResponse
 
+# Asia/Dhaka timezone offset (+06:00) — all slot timestamps preserve this offset
+DHAKA_TZ = timezone(timedelta(hours=6))
+
 
 async def generate_doctor_slots(
     db: AsyncSession,
@@ -70,8 +73,8 @@ async def generate_doctor_slots(
         )
 
     # 3. Retrieve Existing Booked Appointments for this Doctor on target_date
-    start_of_day = datetime.combine(target_date, time.min).replace(tzinfo=timezone.utc)
-    end_of_day = datetime.combine(target_date, time.max).replace(tzinfo=timezone.utc)
+    start_of_day = datetime.combine(target_date, time.min).replace(tzinfo=DHAKA_TZ)
+    end_of_day = datetime.combine(target_date, time.max).replace(tzinfo=DHAKA_TZ)
 
     appt_stmt = select(Appointment).where(
         and_(
@@ -90,8 +93,11 @@ async def generate_doctor_slots(
     buffer_time = timedelta(minutes=schedule.buffer_time_minutes)
     step = slot_duration + buffer_time
 
-    current_slot_start = datetime.combine(target_date, schedule.shift_start_time).replace(tzinfo=timezone.utc)
-    shift_end = datetime.combine(target_date, schedule.shift_end_time).replace(tzinfo=timezone.utc)
+    now_dhaka = datetime.now(DHAKA_TZ)
+    today_dhaka = now_dhaka.date()
+
+    current_slot_start = datetime.combine(target_date, schedule.shift_start_time).replace(tzinfo=DHAKA_TZ)
+    shift_end = datetime.combine(target_date, schedule.shift_end_time).replace(tzinfo=DHAKA_TZ)
 
     calculated_slots: List[TimeSlot] = []
 
@@ -99,22 +105,30 @@ async def generate_doctor_slots(
         current_slot_end = current_slot_start + slot_duration
         is_available = True
         reason = None
+        is_past = False
+
+        # Mark past slots as unavailable for today's date (Asia/Dhaka)
+        if target_date == today_dhaka and current_slot_start <= now_dhaka:
+            is_available = False
+            reason = "PAST"
+            is_past = True
 
         # Check intra-shift breaks
-        slot_start_time_val = current_slot_start.time()
-        slot_end_time_val = current_slot_end.time()
-        for b in schedule.breaks:
-            if not (slot_end_time_val <= b.start_time or slot_start_time_val >= b.end_time):
-                is_available = False
-                reason = f"BREAK ({b.break_name})"
-                break
+        if not is_past:
+            slot_start_time_val = current_slot_start.time()
+            slot_end_time_val = current_slot_end.time()
+            for b in schedule.breaks:
+                if not (slot_end_time_val <= b.start_time or slot_start_time_val >= b.end_time):
+                    is_available = False
+                    reason = f"BREAK ({b.break_name})"
+                    break
 
         # Check existing appointment collisions
         if is_available:
             for appt in existing_appts:
                 # Overlap check
-                appt_start = appt.start_time if appt.start_time.tzinfo else appt.start_time.replace(tzinfo=timezone.utc)
-                appt_end = appt.end_time if appt.end_time.tzinfo else appt.end_time.replace(tzinfo=timezone.utc)
+                appt_start = appt.start_time if appt.start_time.tzinfo else appt.start_time.replace(tzinfo=DHAKA_TZ)
+                appt_end = appt.end_time if appt.end_time.tzinfo else appt.end_time.replace(tzinfo=DHAKA_TZ)
                 if not (current_slot_end <= appt_start or current_slot_start >= appt_end):
                     is_available = False
                     reason = "BOOKED"
@@ -125,6 +139,7 @@ async def generate_doctor_slots(
                 start_time=current_slot_start,
                 end_time=current_slot_end,
                 is_available=is_available,
+                is_past=is_past,
                 reason=reason
             )
         )

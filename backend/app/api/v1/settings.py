@@ -1,12 +1,20 @@
 """Hospital Website Settings, Logo Upload, and Public CMS API Endpoints."""
-import uuid
 import base64
+import os
+import re
+import uuid
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
+from app.api.v1.public import (
+    get_cached_clinic,
+    set_cached_clinic,
+    invalidate_clinic_cache,
+    invalidate_departments_cache,
+)
 from app.core.deps import get_current_user, get_current_tenant, require_roles, TenantContext, log_audit_event
 from app.models.settings import WebsiteSettings
 from app.models.tenant import Clinic
@@ -14,8 +22,32 @@ from app.models.user import ClinicRole, SystemRole, User, AuditAction
 from app.schemas.settings import (
     WebsiteSettingsUpdate, WebsiteSettingsResponse, LogoUploadResponse
 )
-
 router = APIRouter(prefix="/settings", tags=["Website Settings & CMS"])
+
+# Persist uploaded logos on disk (never as raw Base64 in the database) and serve
+# them statically under /uploads/logos/<filename> via the mount in app/main.py.
+_BACKEND_ROOT = os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+)
+LOGO_UPLOAD_DIR = os.path.join(_BACKEND_ROOT, "uploads", "logos")
+
+_ALLOWED_LOGO_EXTENSIONS = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/svg+xml": ".svg",
+}
+
+
+def _save_logo_to_disk(content: bytes, extension: str) -> str:
+    """Writes logo bytes to /app/uploads/logos and returns a clean relative URL."""
+    os.makedirs(LOGO_UPLOAD_DIR, exist_ok=True)
+    filename = f"{uuid.uuid4().hex}{extension}"
+    file_path = os.path.join(LOGO_UPLOAD_DIR, filename)
+    with open(file_path, "wb") as handle:
+        handle.write(content)
+    return f"/uploads/logos/{filename}"
 
 
 async def get_or_create_settings(db: AsyncSession, clinic_id: Optional[uuid.UUID] = None) -> WebsiteSettings:
@@ -79,7 +111,15 @@ async def get_public_website_settings(db: AsyncSession = Depends(get_db)):
     Returns the hospital name, logo URL, emergency hotline, and hero text.
     No authentication required — consumed by Landing Page, Navbar, and Login Screen.
     """
-    return await get_or_create_settings(db)
+    # 1. Serve from Redis cache when available (short TTL, public read-only data).
+    cached = await get_cached_clinic(None)
+    if cached is not None:
+        return cached
+
+    settings_obj = await get_or_create_settings(db)
+    payload = WebsiteSettingsResponse.model_validate(settings_obj).model_dump(mode="json")
+    await set_cached_clinic(None, payload)
+    return payload
 
 
 @router.get("/website", response_model=WebsiteSettingsResponse)
@@ -133,6 +173,10 @@ async def update_website_settings(
     await db.commit()
     await db.refresh(settings_obj)
 
+    # Evict public clinic & departments caches (branding changed).
+    await invalidate_clinic_cache()
+    await invalidate_departments_cache()
+
     # HIPAA / Admin Audit Trail Logging
     try:
         await log_audit_event(
@@ -159,9 +203,11 @@ async def upload_hospital_logo(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Uploads or saves hospital logo:
-    Supports direct multipart image upload (converts to data URI) or direct base64 data URL.
-    Updates the website settings and clinic profile logo URL.
+    Uploads or saves the hospital logo to disk under /app/uploads/logos and
+    persists a clean relative URL (/uploads/logos/<filename>) in PostgreSQL.
+
+    Supports direct multipart image upload or a base64 data URL (which is decoded
+    to a file on disk). Raw Base64 is never stored in the database.
     """
     is_admin = current_user.system_role == SystemRole.SUPER_ADMIN or any(
         m.role == ClinicRole.CLINIC_ADMIN for m in current_user.clinic_memberships if m.is_active
@@ -169,13 +215,35 @@ async def upload_hospital_logo(
     if not is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Permission denied. Admin role required.")
 
-    resolved_logo_url = logo_data_url
+    resolved_logo_url: Optional[str] = None
 
-    if file:
+    if file is not None:
         content = await file.read()
-        mime = file.content_type or "image/png"
-        b64 = base64.b64encode(content).decode("utf-8")
-        resolved_logo_url = f"data:{mime};base64,{b64}"
+        if not content:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded logo file is empty")
+        mime = (file.content_type or "").lower()
+        extension = _ALLOWED_LOGO_EXTENSIONS.get(mime)
+        if not extension:
+            suffix = os.path.splitext(file.filename or "")[1].lower()
+            if suffix in (".png", ".jpg", ".jpeg", ".svg", ".webp"):
+                extension = ".jpg" if suffix == ".jpeg" else suffix
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Unsupported logo format. Please use PNG, JPG, SVG, or WEBP.",
+                )
+        resolved_logo_url = _save_logo_to_disk(content, extension)
+    elif logo_data_url:
+        match = re.match(r"^data:(?P<mime>[^;]+);base64,(?P<data>.+)$", logo_data_url.strip(), re.DOTALL)
+        if not match:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid logo data URL")
+        mime = match.group("mime").lower()
+        extension = _ALLOWED_LOGO_EXTENSIONS.get(mime, ".png")
+        try:
+            content = base64.b64decode(match.group("data"))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid base64 logo data")
+        resolved_logo_url = _save_logo_to_disk(content, extension)
 
     if not resolved_logo_url:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No logo file or data provided")
@@ -188,10 +256,14 @@ async def upload_hospital_logo(
         c_stmt = select(Clinic).where(Clinic.id == settings_obj.clinic_id)
         c_res = await db.execute(c_stmt)
         clinic = c_res.scalar_one_or_none()
-        if clinic:
-            clinic.logo_url = resolved_logo_url
+    if clinic:
+        clinic.logo_url = resolved_logo_url
 
     await db.commit()
+
+    # Evict public clinic & departments caches (logo/branding changed).
+    await invalidate_clinic_cache()
+    await invalidate_departments_cache()
 
     # HIPAA / Admin Audit Trail Logging
     try:

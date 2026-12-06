@@ -41,6 +41,7 @@ export const applyBrandStyles = (data?: Partial<WebsiteSettings> | null) => {
   root.style.setProperty("--brand-primary", primary);
   root.style.setProperty("--brand-button", button);
   root.style.setProperty("--brand-tint", tint);
+  root.style.setProperty("--brand-soft-tint", tint);
   root.style.setProperty("--brand-bg", bg);
   root.style.setProperty("--brand-text", text);
 };

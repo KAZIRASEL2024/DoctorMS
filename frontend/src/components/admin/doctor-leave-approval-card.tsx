@@ -146,7 +146,7 @@ export const DoctorLeaveApprovalCard: React.FC = () => {
                 const isPending = !isApproved && !isRejected;
 
                 return (
-                  <tr key={l.id} className="hover:bg-slate-50/80 transition-colors">
+                  <tr key={l.id} className="interactive-row transition-colors duration-150">
                     {/* Doctor Info */}
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       <div className="flex items-center gap-2.5">

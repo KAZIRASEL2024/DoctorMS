@@ -62,6 +62,10 @@ class DoctorProfile(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
 
     is_available_for_booking: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    # Commission / referral (PC) configuration
+    lab_commission_percent: Mapped[float] = mapped_column(Numeric(5, 2), default=0.0, nullable=False)
+    consultation_commission_percent: Mapped[float] = mapped_column(Numeric(5, 2), default=0.0, nullable=False)
+
     # Relationships
     staff: Mapped["ClinicStaff"] = relationship("ClinicStaff", back_populates="doctor_profile")
     schedules: Mapped[List["DoctorSchedule"]] = relationship(
@@ -76,6 +80,7 @@ class DoctorProfile(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
     appointments: Mapped[List["Appointment"]] = relationship(
         "Appointment",
+        foreign_keys="Appointment.doctor_id",
         back_populates="doctor"
     )
 

@@ -20,11 +20,21 @@ from app.models.prescription import (
     MedicineMaster, Prescription, PrescriptionItem, DosageForm, MealTiming
 )
 from app.models.billing import (
-    Invoice, InvoiceItem, PaymentTransaction, InvoiceStatus, PaymentMode, InvoiceItemType
+    Invoice, InvoiceItem, PaymentTransaction, InvoiceStatus, PaymentMode, InvoiceItemType,
+    DiscountApprovalStatus, InvoiceCancellationLog, CashShiftClosing, ShiftName, ShiftClosingStatus
 )
 from app.models.settings import WebsiteSettings
 from app.models.unit import HospitalUnit
 from app.models.nurse import NurseProfile, NurseBooking, NurseBookingStatus, NurseReview
+from app.models.commission import (
+    ReferralDoctor, DoctorCommissionLedger, CommissionServiceType, CommissionStatus
+)
+from app.models.contact import (
+    ContactInquiry, ContactCategory, ContactStatus
+)
+from app.models.sample import (
+    HomeSampleRequest, SampleRequestStatus
+)
 
 __all__ = [
     "NurseProfile",
@@ -81,4 +91,9 @@ __all__ = [
     "PaymentMode",
     "InvoiceItemType",
     "WebsiteSettings",
+    "ContactInquiry",
+    "ContactCategory",
+    "ContactStatus",
+    "HomeSampleRequest",
+    "SampleRequestStatus",
 ]

@@ -1,9 +1,74 @@
 """Doctor profiles, schedules, leaves, and slot query schemas."""
+import re
 import uuid
 from typing import Optional, List
 from datetime import time, date, datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from app.models.doctor import LeaveStatus
+
+
+# --- Shared doctor-profile field validators (enforced on create/update) ---
+_NAME_ALPHA_RE = re.compile(r"[^\W\d_]", re.UNICODE)  # any letter (unicode-aware)
+_PHONE_RE = re.compile(r"^01\d{9}$")
+_LICENSE_RE = re.compile(r"^[A-Za-z0-9-]+$")
+
+
+def _validate_person_name(value: Optional[str], field_label: str) -> Optional[str]:
+    if value is None:
+        return value
+    cleaned = value.strip()
+    non_ws = re.sub(r"\s", "", cleaned)
+    if len(non_ws) < 2:
+        raise ValueError(f"{field_label} must be at least 2 non-whitespace characters")
+    if not _NAME_ALPHA_RE.search(cleaned):
+        raise ValueError(f"{field_label} cannot be purely numeric or symbols; it must contain letters")
+    return cleaned
+
+
+def _validate_phone(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return value
+    cleaned = re.sub(r"\s", "", value.strip())
+    if not _PHONE_RE.match(cleaned):
+        raise ValueError("Official phone must be exactly 11 digits and start with 01 (e.g., 01712345678)")
+    return cleaned
+
+
+def _validate_specialization(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return value
+    cleaned = value.strip()
+    if len(cleaned) < 2:
+        raise ValueError("Clinical specialization must be at least 2 characters")
+    return cleaned
+
+
+def _validate_license(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return value
+    cleaned = value.strip()
+    if len(cleaned) < 4:
+        raise ValueError("Medical license number must be at least 4 characters")
+    if not _LICENSE_RE.match(cleaned):
+        raise ValueError("Medical license number must be alphanumeric/hyphen format (e.g., BMDC-A-12345)")
+    return cleaned
+
+
+def _validate_qualifications(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return value
+    cleaned = value.strip()
+    if len(cleaned) < 2:
+        raise ValueError("Degrees & qualifications must be at least 2 characters")
+    return cleaned
+
+
+def _validate_fee(value: Optional[float]) -> Optional[float]:
+    if value is None:
+        return value
+    if value <= 0:
+        raise ValueError("Consultation fee must be a valid positive number greater than 0")
+    return value
 
 
 class DoctorBreakBase(BaseModel):
@@ -134,6 +199,75 @@ class DoctorProfileUpdate(BaseModel):
     is_available_for_booking: Optional[bool] = None
     bio: Optional[str] = None
 
+    @field_validator("specialization", "specialty", "category")
+    @classmethod
+    def _v_specialization(cls, v):
+        return _validate_specialization(v)
+
+    @field_validator("qualifications", "degrees")
+    @classmethod
+    def _v_qualifications(cls, v):
+        return _validate_qualifications(v)
+
+    @field_validator("license_number")
+    @classmethod
+    def _v_license(cls, v):
+        return _validate_license(v)
+
+    @field_validator("consultation_fee")
+    @classmethod
+    def _v_fee(cls, v):
+        return _validate_fee(v)
+
+
+class DoctorSelfProfileUpdate(BaseModel):
+    """Full self-service doctor profile update (user identity + clinical credentials)."""
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
+    phone: Optional[str] = None
+    avatar_url: Optional[str] = None
+    specialization: Optional[str] = None
+    qualifications: Optional[str] = None
+    license_number: Optional[str] = None
+    consultation_fee: Optional[float] = None
+    bio: Optional[str] = None
+    signature_image_url: Optional[str] = None
+
+    @field_validator("first_name")
+    @classmethod
+    def _v_first(cls, v):
+        return _validate_person_name(v, "First name")
+
+    @field_validator("last_name")
+    @classmethod
+    def _v_last(cls, v):
+        return _validate_person_name(v, "Last name")
+
+    @field_validator("phone")
+    @classmethod
+    def _v_phone(cls, v):
+        return _validate_phone(v)
+
+    @field_validator("specialization")
+    @classmethod
+    def _v_specialization(cls, v):
+        return _validate_specialization(v)
+
+    @field_validator("qualifications")
+    @classmethod
+    def _v_qualifications(cls, v):
+        return _validate_qualifications(v)
+
+    @field_validator("license_number")
+    @classmethod
+    def _v_license(cls, v):
+        return _validate_license(v)
+
+    @field_validator("consultation_fee")
+    @classmethod
+    def _v_fee(cls, v):
+        return _validate_fee(v)
+
 
 
 class DoctorProfileResponse(BaseModel):
@@ -170,7 +304,8 @@ class TimeSlot(BaseModel):
     start_time: datetime
     end_time: datetime
     is_available: bool
-    reason: Optional[str] = None  # None, "BOOKED", "BREAK", "LEAVE"
+    is_past: bool = False
+    reason: Optional[str] = None  # None, "BOOKED", "BREAK", "LEAVE", "PAST"
 
 
 class AvailableSlotsResponse(BaseModel):

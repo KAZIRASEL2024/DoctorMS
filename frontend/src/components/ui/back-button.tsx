@@ -30,7 +30,7 @@ export const BackButton: React.FC<BackButtonProps> = ({
     <button
       type="button"
       onClick={handleBack}
-      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white hover:bg-slate-50 hover:text-slate-900 border border-slate-200 rounded-xl shadow-2xs transition-colors cursor-pointer group shrink-0 ${className}`}
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-600 bg-white hover:bg-[var(--brand-soft-tint)] hover:border-[var(--brand-primary)] hover:text-[var(--brand-primary)] border border-slate-200 rounded-xl shadow-2xs transition-all duration-150 active:scale-[0.99] cursor-pointer group shrink-0 ${className}`}
       title="Go Back"
     >
       <ArrowLeft className="w-3.5 h-3.5 text-slate-500 group-hover:-translate-x-0.5 transition-transform" />
