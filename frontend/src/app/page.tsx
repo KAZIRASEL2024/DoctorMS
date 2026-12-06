@@ -2,19 +2,18 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { DoctorDirectory } from "@/components/doctors/doctor-directory";
 import { UnifiedSearchGateway } from "@/components/home/UnifiedSearchGateway";
 import { FacilitiesAndSpecialtiesShowcase } from "@/components/home/FacilitiesAndSpecialtiesShowcase";
 import { resolveImageUrl } from "@/lib/utils";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { useBranding } from "@/lib/branding-context";
+import { healthTips } from "@/data/healthTips";
 import {
   Stethoscope,
   Building,
   PhoneCall,
   ShieldCheck,
   CheckCircle2,
-  Clock,
   ArrowRight,
   Heart,
   Activity,
@@ -25,41 +24,58 @@ import {
   Mail,
   ChevronLeft,
   ChevronRight,
-  FlaskConical,
+  X,
+  Check,
+  HeartPulse,
+  Droplets,
+  Brain,
+  Bone,
+  Baby,
+  Eye,
+  ExternalLink,
+  HeartHandshake,
+  Calendar,
+  BookOpen,
 } from "lucide-react";
 
 export default function HomePage() {
   const { settings, isLoading } = useBranding();
   const [logoError, setLogoError] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0);
-  const [directorySearchQuery, setDirectorySearchQuery] = useState<string>("");
-  const [directoryCategory, setDirectoryCategory] = useState<string>("ALL");
-  const [directorySyncKey, setDirectorySyncKey] = useState<number>(0);
+  const [selectedPackage, setSelectedPackage] = useState<HealthCheckPackage | null>(null);
 
   const heroSlides = useMemo(() => {
     const hospitalLabel = settings?.hospital_name || "Mir Health";
     const curated = [
       {
-        src: "/images/medical-team.jpg",
-        alt: `Medical & Nursing Team at ${hospitalLabel}`,
-      },
-      {
-        src: "https://images.unsplash.com/photo-1579154204601-01588f351e67?auto=format&fit=crop&w=1920&q=80",
-        alt: `Modern Diagnostic & Pathology Lab at ${hospitalLabel}`,
-      },
-      {
-        src: "https://images.unsplash.com/photo-1551076805-e1869033e561?auto=format&fit=crop&w=1920&q=80",
-        alt: `Specialist Consultation at ${hospitalLabel}`,
-      },
-      {
         src: "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=1920&q=80",
-        alt: `Patient Care & Hospital Facilities at ${hospitalLabel}`,
+        alt: `Luxury Sunlit Hospital Suite & Inpatient Room at ${hospitalLabel}`,
+      },
+      {
+        src: "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?auto=format&fit=crop&w=1920&q=80",
+        alt: `Welcoming Hospital Reception & Atrium at ${hospitalLabel}`,
+      },
+      {
+        src: "https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=1920&q=80",
+        alt: `Modern Operation Theater & Surgical Suite at ${hospitalLabel}`,
+      },
+      {
+        src: "https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1920&q=80",
+        alt: `Mental Wellness & Peaceful Recovery Care Suite at ${hospitalLabel}`,
+      },
+      {
+        src: "https://images.unsplash.com/photo-1581093588401-fbb62a02f120?auto=format&fit=crop&w=1920&q=80",
+        alt: `Bright Automated Diagnostic & Lab Center at ${hospitalLabel}`,
       },
     ];
 
     if (settings?.hero_image_url) {
       const customSrc = resolveImageUrl(settings.hero_image_url);
-      if (customSrc && !curated.some((s) => s.src === customSrc)) {
+      if (
+        customSrc &&
+        !customSrc.endsWith("/images/medical-team.jpg") &&
+        !curated.some((s) => s.src === customSrc)
+      ) {
         curated.splice(1, 0, {
           src: customSrc,
           alt: `${hospitalLabel} Featured Banner`,
@@ -76,7 +92,7 @@ export default function HomePage() {
     if (heroSlides.length <= 1) return;
     const timer = setInterval(() => {
       setActiveSlide((prev) => (prev + 1) % heroSlides.length);
-    }, 5000);
+    }, 5500);
     return () => clearInterval(timer);
   }, [activeSlide, heroSlides.length]);
 
@@ -89,23 +105,216 @@ export default function HomePage() {
   };
 
   const scrollToDirectory = () => {
-    const el = document.getElementById("specialties");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
+    window.location.href = "/doctors";
   };
 
   const handleApplyDoctorSearch = (query: string, specialty?: string) => {
-    setDirectorySearchQuery(query);
-    setDirectoryCategory(specialty || "ALL");
-    setDirectorySyncKey((k) => k + 1);
-    scrollToDirectory();
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (specialty && specialty !== "ALL") params.set("specialty", specialty);
+    window.location.href = `/doctors?${params.toString()}`;
   };
+
+  // Health Check Packages Data
+  interface HealthCheckPackage {
+    id: string;
+    title: string;
+    subtitle: string;
+    price: number;
+    image: string;
+    tests: string[];
+  }
+
+  const healthCheckPackages: HealthCheckPackage[] = [
+    {
+      id: "executive",
+      title: "EXECUTIVE HEALTH CHECK",
+      subtitle: "(MALE / FEMALE)",
+      price: 8500,
+      image: "https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH, T3, T4)",
+        "HbA1c",
+        "Uric Acid",
+        "ECG",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+    {
+      id: "heart-men",
+      title: "HEART CHECK",
+      subtitle: "(FOR MEN)",
+      price: 6200,
+      image: "https://images.unsplash.com/photo-1559757148-5c350d0d3c56?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "ECG",
+        "Echocardiogram",
+        "Stress Test (TMT)",
+        "Chest X-Ray (PA)",
+        "HbA1c",
+        "Uric Acid",
+      ],
+    },
+    {
+      id: "heart-women",
+      title: "HEART CHECK",
+      subtitle: "(FOR WOMEN)",
+      price: 6500,
+      image: "https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "ECG",
+        "Echocardiogram",
+        "Stress Test (TMT)",
+        "Chest X-Ray (PA)",
+        "HbA1c",
+        "Uric Acid",
+        "Thyroid Profile (TSH)",
+      ],
+    },
+    {
+      id: "whole-body-men-above-45",
+      title: "WHOLE BODY CHECK",
+      subtitle: "(FOR MEN ABOVE 45 YEARS)",
+      price: 11500,
+      image: "https://images.unsplash.com/photo-1530026186672-2cd00ffc50fe?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting & Post-Prandial Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH, T3, T4)",
+        "HbA1c",
+        "Uric Acid",
+        "PSA (Prostate Specific Antigen)",
+        "ECG",
+        "Echocardiogram",
+        "Stress Test (TMT)",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+    {
+      id: "whole-body-men-below-45",
+      title: "WHOLE BODY CHECK",
+      subtitle: "(FOR MEN BELOW 45 YEARS)",
+      price: 9200,
+      image: "https://images.unsplash.com/photo-1559757175-0eb30cd8c063?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH, T3, T4)",
+        "HbA1c",
+        "Uric Acid",
+        "ECG",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+    {
+      id: "whole-body-women-above-45",
+      title: "WHOLE BODY CHECK",
+      subtitle: "(FOR WOMEN ABOVE 45 YEARS)",
+      price: 12000,
+      image: "https://images.unsplash.com/photo-1582750433449-648ed127bb54?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting & Post-Prandial Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH, T3, T4)",
+        "HbA1c",
+        "Uric Acid",
+        "CA-125",
+        "Pap Smear",
+        "Mammography / Breast USG",
+        "ECG",
+        "Echocardiogram",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+    {
+      id: "whole-body-women-below-45",
+      title: "WHOLE BODY CHECK",
+      subtitle: "(FOR WOMEN BELOW 45 YEARS)",
+      price: 9500,
+      image: "https://images.unsplash.com/photo-1579684385127-1ef15d508118?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH, T3, T4)",
+        "HbA1c",
+        "Uric Acid",
+        "Pap Smear",
+        "Breast USG",
+        "ECG",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+    {
+      id: "general-below-40",
+      title: "HEALTH CHECK GENERAL",
+      subtitle: "(MALE / FEMALE BELOW 40)",
+      price: 4500,
+      image: "https://images.unsplash.com/photo-1603398938378-e54eab446dde?auto=format&fit=crop&w=600&q=80",
+      tests: [
+        "Complete Blood Count (CBC)",
+        "Fasting Blood Sugar",
+        "Lipid Profile",
+        "Liver Function Test",
+        "Kidney Function Test",
+        "Thyroid Profile (TSH)",
+        "Uric Acid",
+        "ECG",
+        "Chest X-Ray (PA)",
+        "Ultrasonography Whole Abdomen",
+        "Urine Routine & Microscopy",
+        "Stool Routine & Microscopy",
+      ],
+    },
+  ];
+
+  const closeModal = () => setSelectedPackage(null);
 
   return (
     <div className="min-h-screen bg-white text-slate-900 flex flex-col selection:bg-emerald-500 selection:text-white">
       {/* Top Emergency & Info Bar */}
-      <div className="bg-[#0A3161] text-white text-xs py-2 border-b border-white/10">
+      <div className="bg-brand-primary text-white text-[13px] font-medium py-2 border-b border-white/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5 text-rose-300 font-semibold">
@@ -138,24 +347,22 @@ export default function HomePage() {
 
       {/* Full-Width Auto-Rotating Hero Slider with Bottom-Anchored Two-Tier Dock */}
       <section className="relative z-20 min-h-[480px] sm:h-[540px] flex flex-col justify-end sm:block">
-        {/* Background Carousel Slides & Light Bottom Gradient */}
-        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none bg-slate-900">
+        {/* Background Carousel Slides & Ultra-Light Bottom Vignette */}
+        <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none bg-slate-100">
           {heroSlides.map((slide, idx) => (
             <img
               key={slide.src}
               src={slide.src}
               alt={slide.alt}
               onError={(e) => {
-                if (!e.currentTarget.src.endsWith("/images/medical-team.jpg")) {
-                  e.currentTarget.src = "/images/medical-team.jpg";
-                }
+                e.currentTarget.style.display = "none";
               }}
               className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-1000 ${
                 idx === safeSlide ? "opacity-100" : "opacity-0"
               }`}
             />
           ))}
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-900/30 via-transparent to-transparent" />
         </div>
 
         {/* Subtle Left / Right Slide Chevrons */}
@@ -210,10 +417,10 @@ export default function HomePage() {
       {/* Why Choose Mir Health — Clinical Trust & Introduction */}
       <section className="relative z-10 bg-white py-14 sm:py-16 border-b border-slate-100">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center">
-          <h2 className="text-3xl sm:text-4xl font-bold text-[#0A3161] tracking-tight">
+          <h2 className="text-3xl sm:text-[36px] font-bold text-brand-primary tracking-tight">
             Why Choose Mir Health
           </h2>
-          <p className="mt-4 text-sm sm:text-base text-slate-600 leading-relaxed">
+          <p className="mt-4 text-[15px] sm:text-base text-slate-700 leading-7 max-w-4xl mx-auto">
             Mir Health is a modern, patient-first multidisciplinary healthcare and diagnostic network committed to delivering internationally benchmarked medical excellence. Equipped with state-of-the-art automated laboratories, 24/7 emergency and critical care units, digital health records, and seamless doorstep sample collection, our hospital brings together 130+ verified senior consultants, compassionate nursing teams, and precision diagnostics under one unified care experience.
           </p>
 
@@ -225,7 +432,7 @@ export default function HomePage() {
               { value: "ISO-Standard", label: "Automated Lab" },
             ].map((stat) => (
               <div key={stat.label} className="px-2 py-1">
-                <div className="text-lg sm:text-xl font-extrabold text-[#0A3161] tabular-nums leading-tight">
+                <div className="text-lg sm:text-xl font-extrabold text-brand-primary tabular-nums leading-tight">
                   {stat.value}
                 </div>
                 <div className="text-xs font-semibold text-slate-600 mt-1">
@@ -240,150 +447,227 @@ export default function HomePage() {
       {/* Hospital Facilities & Clinical Specialties Showcase */}
       <FacilitiesAndSpecialtiesShowcase onScrollToDirectory={scrollToDirectory} />
 
-      {/* Specialties & Doctor Directory Section */}
-      <section id="specialties" className="relative z-10 py-20 bg-slate-50 border-t border-slate-200">
-        <div id="doctors" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-          <div id="doctor-directory">
-            <DoctorDirectory
-              title="Specialized Care & Doctor Chambers"
-              subtitle="Browse verified senior consultants across all clinical departments, view visiting hours and chambers, and book consultations instantly."
-              externalSearchQuery={directorySearchQuery}
-              externalCategory={directoryCategory}
-              externalSyncKey={directorySyncKey}
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* Lab Facilities & Diagnostic Tests Section */}
-      <section id="features" className="py-20 bg-slate-50/70 border-t border-slate-200/80">
+      {/* Shasthoshongi — Specialist Health Tips & Clinical Insights */}
+      <section className="relative z-10 bg-white py-14 border-t border-slate-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
-            <div className="max-w-2xl">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 flex items-center gap-1.5 mb-2">
-                <FlaskConical className="w-4 h-4" />
-                <span>Hospital Diagnostics & Pathology</span>
-              </span>
-              <h2 className="text-3xl font-extrabold text-slate-900 tracking-tight">
-                Lab Facilities & Diagnostic Tests
-              </h2>
-              <p className="text-sm text-slate-600 mt-2">
-                Certified high-precision laboratory testing with automated analyzers, transparent BDT rates, and rapid digital report delivery.
-              </p>
-            </div>
+          <h2 className="text-3xl sm:text-[34px] font-bold text-brand-primary mb-8">Shasthoshongi</h2>
 
+          {/* 6-Card Grid (3-col × 2-row) */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {healthTips.map((tip) => (
+              <Link
+                key={tip.slug}
+                href={`/health-tips/${tip.slug}`}
+                className="group bg-white rounded-xl border border-slate-200/80 overflow-hidden shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300"
+              >
+                {/* Top Visual Banner */}
+                <div className="relative h-52 bg-gradient-to-r from-sky-100 via-slate-100 to-blue-50 overflow-hidden flex items-end justify-between px-4 pt-4">
+                  <span className="absolute top-3 right-3 text-xs font-semibold uppercase tracking-wider text-slate-500/80 bg-white/90 px-2 py-1 rounded">
+                    Mir Health
+                  </span>
+                    <div className="flex items-end justify-between w-full gap-4">
+                      <img
+                        src={tip.image}
+                        alt={tip.author.name}
+                        className="h-44 w-36 object-cover object-top rounded-t-lg"
+                        onError={(e) => {
+                          e.currentTarget.src = "/images/medical-team.jpg";
+                        }}
+                      />
+                      <div
+                        style={{
+                          backgroundColor: "var(--brand-primary, #0A3161)",
+                        }}
+                        className="text-white p-3.5 rounded-lg shadow-md max-w-[56%] mb-5"
+                      >
+                        <p className="font-bold text-base leading-snug">{tip.author.name}</p>
+                        <p className="text-xs font-medium text-sky-200 mt-0.5">{tip.author.qualifications}</p>
+                        <p className="text-xs font-semibold text-sky-200 mt-1">{tip.author.role}</p>
+                      </div>
+                    </div>
+                </div>
+
+                {/* Bottom White Content Area */}
+                <div className="p-5 bg-white border-t border-slate-100">
+                  <span className="inline-block border border-slate-200 rounded px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                    {tip.date}
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900 leading-snug line-clamp-2 group-hover:text-brand-primary transition-colors">
+                    {tip.title}
+                  </h3>
+                  <div className="mt-3 flex items-center justify-between">
+                    <span className="text-sm font-semibold text-sky-600 group-hover:text-brand-primary group-hover:underline">
+                      Read More
+                    </span>
+                    <BookOpen className="w-5 h-5 text-slate-400 group-hover:text-brand-primary transition-colors" />
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          {/* View All Health Tips CTA */}
+          <div className="mt-10 text-center">
             <Link
-              href="/lab-facilities"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-sm shadow-emerald-600/20 transition self-start md:self-auto shrink-0"
+              href="/health-tips"
+              className="inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold shadow-sm transition-colors"
             >
-              <span>View All Lab Tests</span>
+              <span>View All Health Tips</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
+        </div>
+      </section>
 
-          {/* Diagnostic Tests Preview Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              {
-                code: "LAB-01",
-                name: "Complete Blood Count (CBC)",
-                category: "Pathology",
-                sample: "Blood",
-                price: 450,
-                delivery: "Same Day (4 Hours)",
-              },
-              {
-                code: "LAB-03",
-                name: "Lipid Profile Panel",
-                category: "Biochemistry",
-                sample: "Blood",
-                price: 1200,
-                delivery: "Same Day (6 Hours)",
-              },
-              {
-                code: "LAB-04",
-                name: "HbA1c (Glycated Hb)",
-                category: "Biochemistry",
-                sample: "Blood",
-                price: 1000,
-                delivery: "1 Day",
-              },
-              {
-                code: "LAB-06",
-                name: "Serum Creatinine & RFT",
-                category: "Biochemistry",
-                sample: "Blood",
-                price: 400,
-                delivery: "Same Day (4 Hours)",
-              },
-              {
-                code: "LAB-08",
-                name: "Digital Chest X-Ray (PA)",
-                category: "Radiology & Imaging",
-                sample: "Imaging",
-                price: 600,
-                delivery: "Same Day (2 Hours)",
-              },
-              {
-                code: "LAB-09",
-                name: "12-Lead Resting ECG",
-                category: "Cardiology",
-                sample: "Non-Invasive",
-                price: 500,
-                delivery: "Instant (30 Mins)",
-              },
-              {
-                code: "LAB-10",
-                name: "Color Doppler Echo",
-                category: "Cardiology",
-                sample: "Imaging",
-                price: 2800,
-                delivery: "Same Day (4 Hours)",
-              },
-              {
-                code: "LAB-11",
-                name: "Whole Abdomen USG",
-                category: "Radiology & Imaging",
-                sample: "Imaging",
-                price: 1500,
-                delivery: "Same Day (3 Hours)",
-              },
-            ].map((t) => (
-              <div
-                key={t.code}
-                className="bg-white/90 backdrop-blur-sm p-5 rounded-2xl border border-slate-200/90 shadow-xs hover:shadow-md hover:border-emerald-300 transition flex flex-col justify-between"
+      {/* Health Check Packages Section */}
+      <section className="relative z-10 bg-white py-14 border-t border-slate-100">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
+          <h2 className="text-3xl sm:text-[34px] font-bold text-brand-primary mb-8">Health Check Packages</h2>
+
+          {/* 8-Card Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            {healthCheckPackages.map((pkg) => (
+              <button
+                key={pkg.id}
+                type="button"
+                onClick={() => setSelectedPackage(pkg)}
+                className="relative h-[280px] rounded-xl overflow-hidden shadow-md border border-slate-200/70 group cursor-pointer"
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="font-mono text-xs font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                      {t.code}
+                  <img
+                    src={pkg.image}
+                    alt={pkg.title}
+                    onError={(e) => {
+                      e.currentTarget.src = "/images/medical-team.jpg";
+                    }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                   <div
+                    style={{
+                      background:
+                        "linear-gradient(to top, var(--brand-primary, #0A3161) 0%, color-mix(in srgb, var(--brand-primary, #0A3161) 82%, transparent) 48%, transparent 100%)",
+                    }}
+                    className="absolute inset-0"
+                  />
+                <div className="absolute inset-0 p-5 flex flex-col justify-end h-full">
+                  <h3 className="text-[15px] font-bold uppercase tracking-wide text-white">{pkg.title}</h3>
+                  <p className="text-xs font-medium uppercase tracking-wider text-slate-200 mt-0.5">{pkg.subtitle}</p>
+                  <div className="mt-2.5 flex items-center gap-1.5">
+                    <span className="inline-flex items-center text-xs font-semibold text-sky-300 group-hover:text-white group-hover:underline transition-colors">
+                      See Package
+                      <ExternalLink className="w-3 h-3 ml-1" />
                     </span>
-                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-100">
-                      {t.category}
-                    </span>
-                  </div>
-                  <h3 className="font-bold text-sm text-slate-900 leading-snug line-clamp-2">
-                    {t.name}
-                  </h3>
-                  <div className="text-xs text-slate-500 mt-1">
-                    Sample: <span className="font-medium text-slate-700">{t.sample}</span>
+                    <span className="font-mono font-bold text-white text-sm ml-auto">৳{pkg.price.toLocaleString()}</span>
                   </div>
                 </div>
-
-                <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                  <div className="flex items-center gap-1 text-[11px] text-slate-500 font-medium">
-                    <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>{t.delivery}</span>
-                  </div>
-                  <div className="font-mono font-bold text-base text-slate-900">
-                    ৳{t.price.toLocaleString()}
-                  </div>
-                </div>
-              </div>
+              </button>
             ))}
+          </div>
+
+          {/* View All Packages CTA */}
+          <div className="mt-9 text-center">
+            <a
+              href="/lab-facilities"
+              className="inline-flex items-center gap-2 px-7 py-2.5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white text-sm font-semibold shadow-sm transition-colors"
+            >
+              <span>View All Packages</span>
+              <ArrowRight className="w-4 h-4" />
+            </a>
           </div>
         </div>
       </section>
+
+      {/* Package Detail Modal */}
+      {selectedPackage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+          onClick={closeModal}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="package-modal-title"
+        >
+          <div
+            className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white border-b border-slate-200 rounded-t-2xl p-5 flex items-center justify-between">
+              <h2 id="package-modal-title" className="text-xl font-bold text-slate-900">
+                {selectedPackage.title} {selectedPackage.subtitle}
+              </h2>
+              <button
+                type="button"
+                onClick={closeModal}
+                className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700 flex items-center justify-center transition-colors"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-6">
+               {/* Price */}
+               <div className="flex items-center justify-between p-4 bg-brand-tint rounded-xl border border-slate-200/80">
+                 <div>
+                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Package Price</p>
+                   <p className="text-2xl font-extrabold text-brand-primary">৳{selectedPackage.price.toLocaleString()}</p>
+                 </div>
+                <div className="text-right">
+                  <p className="text-xs text-slate-500">Transparent BDT Pricing</p>
+                  <p className="text-xs text-emerald-600 font-semibold">No Hidden Charges</p>
+                </div>
+              </div>
+
+              {/* Included Tests */}
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  Included Diagnostic Tests
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-2">
+                  {selectedPackage.tests.map((test, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-3 p-3 bg-white border border-slate-200/80 rounded-lg hover:border-emerald-300 hover:bg-emerald-50/50 transition-colors"
+                    >
+                      <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0">
+                        <Check className="w-4 h-4" />
+                      </div>
+                      <span className="text-sm text-slate-700">{test}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeModal();
+                    const el = document.getElementById("sample-collection");
+                    if (el) el.scrollIntoView({ behavior: "smooth" });
+                    else window.location.href = "/sample-collection";
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-sm shadow-emerald-600/20 transition"
+                >
+                  <HeartHandshake className="w-4 h-4" />
+                  Book Home Sample
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeModal();
+                    window.location.href = "/lab-facilities";
+                  }}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-brand-primary hover:bg-brand-primary-hover text-white font-semibold text-sm shadow-sm transition"
+                >
+                  <Building className="w-4 h-4" />
+                  Book at Diagnostic Center
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="mt-auto bg-slate-950 text-white pt-16 pb-12 border-t border-slate-800">

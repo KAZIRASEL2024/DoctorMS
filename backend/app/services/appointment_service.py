@@ -105,6 +105,64 @@ async def expire_unpaid_cash_holds(db: AsyncSession) -> int:
     return expired_count
 
 
+async def expire_past_appointments(db: AsyncSession) -> int:
+    """
+    Auto-cancels unattended appointments whose scheduled Asia/Dhaka date+time has
+    already passed without the patient ever checking in.
+
+    Only ``CONFIRMED`` / ``SCHEDULED`` appointments (never progressed to
+    ``CHECKED_IN`` / ``IN_CONSULTATION`` / ``COMPLETED``) are cancelled. Any linked
+    unpaid invoice is voided. The operation is idempotent and safe to call lazily.
+    """
+    now_utc = datetime.now(timezone.utc)
+    now_dhaka = datetime.now(DHAKA_TZ)
+    expiry_note = "Auto-cancelled: scheduled appointment time passed without check-in"
+
+    stmt = (
+        select(Appointment)
+        .where(
+            Appointment.status.in_([AppointmentStatus.CONFIRMED, AppointmentStatus.SCHEDULED]),
+            Appointment.start_time < now_utc,
+        )
+        .options(selectinload(Appointment.invoice))
+    )
+    candidates = (await db.execute(stmt)).scalars().all()
+
+    expired_count = 0
+    for appt in candidates:
+        try:
+            sched_dt = resolve_dhaka_scheduled_datetime(appt)
+        except Exception:
+            sched_dt = None
+        if sched_dt is not None and sched_dt >= now_dhaka:
+            continue
+
+        appt.status = AppointmentStatus.CANCELLED
+        appt.payment_status = "Cancelled"
+        appt.cancellation_reason = expiry_note
+        existing_notes = (appt.internal_notes or "").strip()
+        if expiry_note not in existing_notes:
+            appt.internal_notes = f"{existing_notes} | {expiry_note}".strip(" |")
+
+        inv_res = await db.execute(select(Invoice).where(Invoice.appointment_id == appt.id))
+        for inv in inv_res.scalars().all():
+            paid_val = float(
+                inv.paid_amount_bdt if inv.paid_amount_bdt is not None else (inv.paid_amount or 0.0)
+            )
+            pay_st = (inv.payment_status or "").strip().lower()
+            if paid_val <= 0 and pay_st not in ("paid", "cancelled", "refunded (80%)"):
+                inv.status = InvoiceStatus.VOID
+                inv.payment_status = "Cancelled"
+                inv.due_amount_bdt = 0.0
+                inv.balance_amount = 0.0
+
+        expired_count += 1
+
+    if expired_count > 0:
+        await db.commit()
+    return expired_count
+
+
 def parse_referral_handover_payload(a: Appointment) -> dict:
     """Safely decodes JSON handover snapshot attached to a referral appointment."""
     raw = getattr(a, "referral_handover_data", None)
@@ -551,23 +609,31 @@ async def format_doctor_display_name(db: AsyncSession, doctor: DoctorProfile) ->
 
 async def auto_create_doctor_visit_invoice(
     db: AsyncSession,
-    clinic_id: uuid.UUID,
-    patient_id: uuid.UUID,
-    appointment_id: uuid.UUID,
-    doctor: Optional[DoctorProfile],
-    doctor_name: Optional[str] = None,
-    is_prepaid: bool = False,
-    paid_amount: Optional[float] = None,
-    payment_method: Optional[str] = None,
-    transaction_ref: Optional[str] = None,
-    custom_notes: Optional[str] = None,
+    appointment: Appointment,
 ) -> Optional[Invoice]:
-    """Auto-generates Doctor Visit invoice (Prepaid 'Paid' or Cash Hold/Due) with strict idempotency."""
+    """
+    Generates the post-visit Doctor consultation invoice (Due) for a COMPLETED appointment.
+
+    Strictly idempotent: if an invoice already exists for this appointment_id it is
+    returned unchanged. No invoice is ever created at booking time — invoicing is
+    triggered exclusively when a consultation/appointment is marked COMPLETED.
+    """
     existing_inv = (
-        await db.execute(select(Invoice).where(Invoice.appointment_id == appointment_id).limit(1))
+        await db.execute(select(Invoice).where(Invoice.appointment_id == appointment.id).limit(1))
     ).scalar_one_or_none()
     if existing_inv:
         return existing_inv
+
+    clinic_id = appointment.clinic_id
+    patient_id = appointment.patient_id
+
+    doctor: Optional[DoctorProfile] = None
+    if getattr(appointment, "doctor_id", None):
+        doctor = (
+            await db.execute(
+                select(DoctorProfile).where(DoctorProfile.id == appointment.doctor_id)
+            )
+        ).scalar_one_or_none()
 
     raw_fee = getattr(doctor, "consultation_fee_bdt", None) if doctor else None
     if raw_fee is None and doctor is not None:
@@ -598,46 +664,33 @@ async def auto_create_doctor_visit_invoice(
     else:
         inv_num = f"{prefix}{uuid.uuid4().hex[:6].upper()}"
 
-    if doctor_name and doctor_name.strip():
-        doc_label = doctor_name.strip()
-    elif doctor and getattr(doctor, "specialization", None):
+    if doctor and getattr(doctor, "specialization", None):
         doc_label = f"Dr. ({doctor.specialization})"
     else:
         doc_label = "Consultation"
     desc = f"Consultation: {doc_label}"[:250] if doc_label != "Consultation" else "Consultation"
 
-    settled_paid = float(paid_amount if (is_prepaid and paid_amount is not None) else (fee if is_prepaid else 0.0))
-    if is_prepaid:
-        settled_paid = max(settled_paid, fee)
-        due_amt = 0.0
-        inv_status_enum = InvoiceStatus.PAID
-        pay_status_str = "Paid"
-        paid_ts = datetime.now(timezone.utc)
-        note_str = f"Prepaid appointment slot locked via {payment_method or 'Online'}"
-        if transaction_ref:
-            note_str += f" (Ref: {transaction_ref})"
-    else:
-        due_amt = fee
-        inv_status_enum = InvoiceStatus.PAID if fee <= 0 else InvoiceStatus.ISSUED
-        pay_status_str = "Due" if fee > 0 else "Paid"
-        paid_ts = datetime.now(timezone.utc) if fee <= 0 else None
-        note_str = custom_notes or "Auto-generated Doctor Visit consultation charge"
+    due_amt = fee
+    inv_status_enum = InvoiceStatus.ISSUED if fee > 0 else InvoiceStatus.PAID
+    pay_status_str = "Due" if fee > 0 else "Paid"
+    paid_ts = datetime.now(timezone.utc) if fee <= 0 else None
+    note_str = "Post-visit consultation invoice generated on appointment completion"
 
     inv = Invoice(
         clinic_id=clinic_id,
         patient_id=patient_id,
-        appointment_id=appointment_id,
+        appointment_id=appointment.id,
         doctor_id=doctor.user_id if doctor else None,
         invoice_number=inv_num,
         status=inv_status_enum,
         bill_type="Doctor Visit",
         description=desc,
         amount_bdt=fee,
-        paid_amount_bdt=settled_paid,
+        paid_amount_bdt=0.0,
         due_amount_bdt=due_amt,
         payment_status=pay_status_str,
-        payment_method=payment_method,
-        transaction_ref=transaction_ref,
+        payment_method=None,
+        transaction_ref=None,
         paid_at=paid_ts,
         issue_date=date.today(),
         due_date=date.today(),
@@ -646,7 +699,7 @@ async def auto_create_doctor_visit_invoice(
         tax_rate_percent=0.00,
         tax_amount=0.00,
         total_amount=fee,
-        paid_amount=settled_paid,
+        paid_amount=0.0,
         balance_amount=due_amt,
         notes=note_str,
     )
@@ -689,6 +742,7 @@ async def validate_active_and_slot_conflicts(
                     AppointmentStatus.CANCELLED,
                     AppointmentStatus.NO_SHOW,
                 ]),
+                *([Appointment.scheduled_date == exact_scheduled_date] if exact_scheduled_date else []),
             )
             .order_by(Appointment.start_time.desc())
             .limit(1)
@@ -797,9 +851,10 @@ async def create_appointment_booking(
     current_user: User,
     tenant: TenantContext,
 ) -> AppointmentResponse:
-    """Books an appointment atomically with 1-hour Cash Hold or immediate Prepaid confirmation."""
+    """Books a CONFIRMED appointment with a daily serial number and zero financial records."""
     try:
         await expire_unpaid_cash_holds(db)
+        await expire_past_appointments(db)
 
         start_dt, end_dt, exact_scheduled_date, exact_time_slot = resolve_appointment_window(request)
 
@@ -862,40 +917,16 @@ async def create_appointment_booking(
             or 0.0
         )
 
-        clean_payment_method = (request.payment_method or "").strip()
-        raw_paid = float(request.paid_amount) if request.paid_amount is not None else 0.0
-        if not clean_payment_method or raw_paid < 0:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Please select a payment method to proceed with booking."
-            )
-
-        is_cash_hold = clean_payment_method.lower() in ("cash", "cash counter") and doc_fee > 0
-        if not is_cash_hold and doc_fee > 0 and raw_paid < doc_fee:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Full consultation fee payment is required to confirm and lock this appointment slot."
-            )
-
-        clean_tx_ref = (request.transaction_ref or "").strip() or None
-        if is_cash_hold:
-            appt_status_val = AppointmentStatus.PENDING_PAYMENT
-            appt_pay_status = "Due"
-            settled_amt = 0.0
-            canonical_method = "Cash"
-        else:
-            appt_status_val = AppointmentStatus.SCHEDULED
-            appt_pay_status = "Paid"
-            settled_amt = max(raw_paid, doc_fee)
-            canonical_method = clean_payment_method
-
+        # Booking is purely a serial/token reservation with ZERO financial records.
+        # No invoice, payment, or due-balance is created here — billing is generated
+        # strictly post-visit when the appointment is marked COMPLETED.
         appointment = Appointment(
             clinic_id=effective_clinic_id,
             patient_id=resolved_patient_id,
             doctor_id=resolved_doctor_id,
             appointment_number=appointment_number,
             appointment_type=request.appointment_type,
-            status=appt_status_val,
+            status=AppointmentStatus.CONFIRMED,
             scheduled_date=exact_scheduled_date,
             time_slot=exact_time_slot,
             start_time=start_dt,
@@ -903,43 +934,18 @@ async def create_appointment_booking(
             reason_for_visit=request.reason_for_visit,
             internal_notes=request.internal_notes,
             serial_number=next_serial,
-            payment_status=appt_pay_status,
-            paid_amount=settled_amt,
-            payment_method=canonical_method,
-            transaction_ref=clean_tx_ref,
+            payment_status="Unpaid",
+            paid_amount=0.0,
         )
         db.add(appointment)
         await db.flush()
 
-        settled_inv = await auto_create_doctor_visit_invoice(
-            db=db,
-            clinic_id=effective_clinic_id,
-            patient_id=resolved_patient_id,
-            appointment_id=appointment.id,
-            doctor=doctor,
-            doctor_name=formatted_doc_name,
-            is_prepaid=not is_cash_hold,
-            paid_amount=settled_amt,
-            payment_method=canonical_method,
-            transaction_ref=clean_tx_ref,
-            custom_notes="Cash Counter Hold — Pay within 1 hour before auto-cancellation" if is_cash_hold else None,
+        audit_title = "Appointment Serial Confirmed"
+        audit_details = (
+            f"{patient_display_name} confirmed serial #{next_serial:02d} ({appointment_number}) "
+            f"with {formatted_doc_name} on {exact_scheduled_date} at {exact_time_slot}. "
+            f"No payment collected; invoice generated on visit completion."
         )
-
-        if is_cash_hold:
-            audit_title = "1-Hour Cash Hold Appointment Created"
-            audit_details = (
-                f"{patient_display_name} created 1-hour Cash Hold for {appointment_number} "
-                f"with {formatted_doc_name} on {exact_scheduled_date} at {exact_time_slot} "
-                f"(Fee Due: ৳{doc_fee:,.2f}, Invoice: {settled_inv.invoice_number if settled_inv else 'N/A'})."
-            )
-        else:
-            audit_title = "Prepaid Appointment Slot Confirmed"
-            audit_details = (
-                f"{patient_display_name} paid ৳{settled_amt:,.2f} via {canonical_method}"
-                f"{f' (Ref: {clean_tx_ref})' if clean_tx_ref else ''} to lock {appointment_number} "
-                f"with {formatted_doc_name} on {exact_scheduled_date} at {exact_time_slot} "
-                f"(Invoice: {settled_inv.invoice_number if settled_inv else 'N/A'})."
-            )
 
         await log_audit_event(
             db=db,
@@ -956,12 +962,6 @@ async def create_appointment_booking(
 
         await db.commit()
         await db.refresh(appointment)
-
-        expires_iso = (
-            (_ensure_utc(appointment.created_at) + timedelta(hours=1)).isoformat()
-            if is_cash_hold and getattr(appointment, "created_at", None)
-            else None
-        )
 
         return AppointmentResponse(
             id=appointment.id,
@@ -985,11 +985,8 @@ async def create_appointment_booking(
             chamber_location=doc_chamber,
             serial_number=appointment.serial_number,
             serial_code=f"Serial #{appointment.serial_number:02d}" if appointment.serial_number else None,
-            payment_status=appt_pay_status,
-            paid_amount=settled_amt,
-            payment_method=canonical_method,
-            transaction_ref=clean_tx_ref,
-            payment_expires_at=expires_iso,
+            payment_status="Unpaid",
+            paid_amount=0.0,
             consultation_fee_bdt=doc_fee,
             created_at=appointment.created_at,
         )
@@ -1241,23 +1238,13 @@ async def create_admin_appointment_booking(
         reason_for_visit=request.reason_for_visit,
         internal_notes=request.internal_notes,
         serial_number=next_serial,
+        payment_status="Unpaid",
+        paid_amount=0.0,
     )
     db.add(appointment)
     await db.commit()
     await db.refresh(appointment)
 
-    try:
-        await auto_create_doctor_visit_invoice(
-            db=db,
-            clinic_id=effective_clinic_id,
-            patient_id=patient.id,
-            appointment_id=appointment.id,
-            doctor=doctor,
-            doctor_name=None,
-        )
-        await db.commit()
-    except Exception:
-        await db.rollback()
 
     if booking_date == date.today():
         try:
@@ -1298,6 +1285,7 @@ async def create_admin_appointment_booking(
 async def get_booked_slots(db: AsyncSession, doctor_id: str, target_date: str) -> dict:
     """Returns active booked slots after expiring stale unpaid Cash Holds."""
     await expire_unpaid_cash_holds(db)
+    await expire_past_appointments(db)
     doctor = await resolve_doctor_profile(db, doctor_id)
     parsed_date = parse_scheduled_date(target_date)
     date_str = parsed_date.strftime("%Y-%m-%d")
@@ -1345,6 +1333,7 @@ async def list_tenant_appointments(
 ) -> List[AppointmentResponse]:
     """Lists filtered appointments after releasing expired 1-hour Cash Holds."""
     await expire_unpaid_cash_holds(db)
+    await expire_past_appointments(db)
 
     stmt = select(Appointment).options(
         selectinload(Appointment.patient).selectinload(Patient.user),
@@ -1446,6 +1435,10 @@ async def change_appointment_status(
         else:
             appointment.queue_token.status = QueueStatus.WAITING
             appointment.queue_token.check_in_time = datetime.now(timezone.utc)
+
+    # Post-visit billing: invoice is generated strictly on completion (idempotent).
+    if update.status == AppointmentStatus.COMPLETED:
+        await auto_create_doctor_visit_invoice(db, appointment)
 
     await db.commit()
     await db.refresh(appointment)
@@ -2170,6 +2163,8 @@ async def create_doctor_referral(
                 if src_appt.queue_token:
                     src_appt.queue_token.status = QueueStatus.COMPLETED
                     src_appt.queue_token.consultation_end_time = datetime.now(timezone.utc)
+                # Post-visit billing: invoice generated strictly on completion (idempotent).
+                await auto_create_doctor_visit_invoice(db, src_appt)
 
     today_ymd = datetime.now().strftime("%Y%m%d")
     for lt in lab_tests_list:

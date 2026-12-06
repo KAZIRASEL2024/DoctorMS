@@ -15,12 +15,10 @@ import {
   BookedSlotsResponse,
 } from "@/types";
 import { BackButton } from "@/components/ui/back-button";
+import { formatDoctorName } from "@/lib/utils";
 import { DoctorSlotSelectorStep } from "@/components/appointments/booking/DoctorSlotSelectorStep";
 import { BookingDrawer } from "@/components/appointments/booking/BookingDrawer";
 import {
-  User,
-  Calendar,
-  Clock,
   AlertCircle,
   CheckCircle2,
   X,
@@ -145,6 +143,8 @@ function BookAppointmentContent() {
     searchParams.get("doctor_id") ||
     searchParams.get("doctorId") ||
     "";
+  const queryDoctorName = searchParams.get("doctorName") || searchParams.get("doctor_name") || "";
+  const querySpecialty = searchParams.get("specialty") || "";
 
   // Form State
   const [selectedDoctorId, setSelectedDoctorId] = useState<string | null>(queryDoctorId || null);
@@ -157,9 +157,7 @@ function BookAppointmentContent() {
   const [visitType, setVisitType] = useState<string>("IN_PERSON");
   const [chiefComplaint, setChiefComplaint] = useState<string>("");
   const [internalNotes, setInternalNotes] = useState<string>("");
-  const [paymentMethod, setPaymentMethod] = useState<string>("bKash");
-  const [transactionRef, setTransactionRef] = useState<string>("");
-  const [isSandboxOpen, setIsSandboxOpen] = useState<boolean>(false);
+  const [confirmedToken, setConfirmedToken] = useState<any>(null);
 
   // Walk-in patient data
   const [walkinData, setWalkinData] = useState<{ firstName: string; lastName: string; phone: string; gender: string; dateOfBirth: string; address: string; emergencyName: string; emergencyPhone: string } | null>(null);
@@ -201,6 +199,21 @@ function BookAppointmentContent() {
       }
     }
   }, [queryDoctorId, doctors, selectedDoctorId]);
+
+  useEffect(() => {
+    if (!queryDoctorId && doctors.length > 0 && !selectedDoctorId && (queryDoctorName || querySpecialty)) {
+      const match = doctors.find((d) => {
+        const name = `${d.first_name || ""} ${d.last_name || ""}`.trim().toLowerCase();
+        const spec = String(d.specialization || d.specialty || "").toLowerCase();
+        const qName = queryDoctorName.toLowerCase();
+        const qSpec = querySpecialty.toLowerCase();
+        if (qName && name.includes(qName.replace("dr. ", "").trim())) return true;
+        if (qSpec && spec.includes(qSpec)) return true;
+        return false;
+      });
+      if (match) setSelectedDoctorId(String(match.id));
+    }
+  }, [queryDoctorName, querySpecialty, doctors, selectedDoctorId, queryDoctorId]);
 
   // 2. Fetch Patients for Search / Dropdown
   const { data: rawPatients, isLoading: loadingPatients } = useQuery<RawList>({
@@ -470,38 +483,10 @@ function BookAppointmentContent() {
       return;
     }
 
-    const isCashPayment =
-      paymentMethod === "Cash" || paymentMethod === "Cash Counter";
-    const requiresSandbox =
-      (selectedPatientId || isPatientUser) && !isCashPayment;
-
-    if (requiresSandbox) {
-      setIsSandboxOpen(true);
-      return;
-    }
-
-    const resolvedCashRef =
-      transactionRef.trim() ||
-      (isCashPayment ? `CASH-${Date.now().toString().slice(-6)}` : null);
-
-    await executeBookingSubmit({
-      payment_method: isCashPayment ? "Cash" : paymentMethod,
-      transaction_ref: resolvedCashRef,
-      paid_amount: isCashPayment
-        ? 0
-        : Number(
-            selectedDoctor?.consultation_fee_bdt ??
-              selectedDoctor?.consultation_fee ??
-              0
-          ),
-    });
+    await executeBookingSubmit();
   };
 
-  const executeBookingSubmit = async (paymentOverride?: {
-    payment_method: string;
-    transaction_ref: string | null;
-    paid_amount: number;
-  }) => {
+  const executeBookingSubmit = async () => {
     setIsSubmitting(true);
     setSubmitError(null);
 
@@ -524,12 +509,6 @@ function BookAppointmentContent() {
       const { startIso, endIso } = convertSlotToIso(normalizedDate, exactSlot);
 
       if (selectedPatientId || isPatientUser) {
-        const resolvedFee = Number(
-          paymentOverride?.paid_amount ??
-            selectedDoctor?.consultation_fee_bdt ??
-            selectedDoctor?.consultation_fee ??
-            0
-        );
         const payload = {
           ...(selectedPatientId ? { patient_id: selectedPatientId } : {}),
           doctor_id: resolvedDoctorId,
@@ -540,18 +519,13 @@ function BookAppointmentContent() {
           end_time: endIso,
           reason_for_visit: chiefComplaint.trim(),
           internal_notes: internalNotes.trim() || null,
-          payment_method: paymentOverride?.payment_method || paymentMethod,
-          paid_amount: resolvedFee,
-          transaction_ref:
-            paymentOverride?.transaction_ref !== undefined
-              ? paymentOverride.transaction_ref
-              : transactionRef.trim() || null,
         };
 
-        await apiClient("/appointments", {
+        const res = await apiClient("/appointments", {
           method: "POST",
           body: JSON.stringify(payload),
         });
+        setConfirmedToken(res);
       } else {
         const wd = walkinData;
         const adminPayload = {
@@ -575,25 +549,21 @@ function BookAppointmentContent() {
           reason_for_visit: chiefComplaint.trim(),
         };
 
-        await apiClient("/appointments/admin-book", {
+        const res2 = await apiClient("/appointments/admin-book", {
           method: "POST",
           body: JSON.stringify(adminPayload),
         });
+        setConfirmedToken(res2);
       }
 
-      const usedMethod = (paymentOverride?.payment_method || paymentMethod || "").toLowerCase();
-      const bookedViaCashHold = usedMethod === "cash" || usedMethod === "cash counter";
       const successRedirect = isPatientUser ? "/patient/dashboard" : "/dashboard/appointments";
       setToastMessage(
-        bookedViaCashHold
-          ? "1-Hour Cash Hold created & invoice generated! Complete payment at Accounts Counter within 1 hour."
-          : isPatientUser
+        isPatientUser
           ? "Appointment confirmed! Redirecting to your Patient Portal..."
           : "Appointment successfully registered! Redirecting to Appointments Desk..."
       );
       queryClient.invalidateQueries({ queryKey: ["appointments"] });
       queryClient.invalidateQueries({ queryKey: ["booked-slots"] });
-      queryClient.invalidateQueries({ queryKey: ["accounts-invoices"] });
       queryClient.invalidateQueries({ queryKey: ["patient-active-appointments"] });
       queryClient.invalidateQueries({ queryKey: ["clinical-patients"] });
       queryClient.invalidateQueries({ queryKey: ["doctor-slots"] });
@@ -624,18 +594,29 @@ function BookAppointmentContent() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto relative">
+    <div className="space-y-6 max-w-6xl mx-auto">
       {/* Header Bar */}
       <div className="flex items-center gap-3">
         <BackButton fallbackHref={isStaffOrAdmin ? "/dashboard/appointments" : "/patient/dashboard"} />
-        <div>
+        <div className="flex-1">
           <h1 className="text-2xl font-bold text-slate-800">
             {isStaffOrAdmin ? "Appointment Booking Desk" : "Book Doctor Appointment"}
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Select a doctor to open the instant booking card.
-          </p>
         </div>
+        {selectedDoctor && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedDoctorId(null);
+              setSelectedTimeSlot(null);
+              setAppointmentDate(getLocalDateYYYYMMDD());
+              router.replace("/dashboard/appointments/book", { scroll: false });
+            }}
+            className="px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+          >
+            ← Change Doctor
+          </button>
+        )}
       </div>
 
       {/* Floating Toast Notification */}
@@ -651,7 +632,18 @@ function BookAppointmentContent() {
         </div>
       )}
 
-      {/* Error Alert Banner */}
+      {confirmedToken && (
+        <div className="p-6 bg-emerald-50 border border-emerald-200 rounded-2xl text-center">
+          <h2 className="text-xl font-bold text-emerald-800">Appointment Confirmed</h2>
+          <p className="text-4xl font-black text-emerald-700 mt-2">Your Serial Number: #{confirmedToken.token_number ?? confirmedToken.serial_number}</p>
+          <p className="text-sm mt-2">{confirmedToken.doctor_name} • {confirmedToken.department} • {confirmedToken.chamber_room}</p>
+          <p className="text-sm">{confirmedToken.appointment_date} • {confirmedToken.time_slot}</p>
+          <div className="flex gap-3 justify-center mt-4">
+            <a href="/dashboard/patient/queue" className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-medium">View Live Queue Status</a>
+            <a href="/dashboard/appointments" className="px-4 py-2 bg-white border border-emerald-600 text-emerald-700 rounded-lg text-sm font-medium">My Appointments</a>
+          </div>
+        </div>
+      )}
       {submitError && (
         <div className="p-4 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-3 text-rose-800 text-xs shadow-xs">
           <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
@@ -661,76 +653,77 @@ function BookAppointmentContent() {
         </div>
       )}
 
-      {/* Doctor Grid - always visible */}
-      <DoctorSlotSelectorStep
-        doctors={doctors}
-        loadingDoctors={loadingDoctors}
-        selectedDoctorId={selectedDoctorId}
-        onDoctorChange={setSelectedDoctorId}
-        appointmentDate={appointmentDate}
-        doctorLeaveOnDate={doctorLeaveOnDate ?? null}
-        errors={errors}
-        onError={(field, msg) => setFieldError(field, msg)}
-      />
-
-      {/* Instant Booking Drawer - opens when a doctor is selected */}
-      {selectedDoctor && (
-        <BookingDrawer
-          isOpen={!!selectedDoctorId}
-          onClose={() => {
-            setSelectedDoctorId(null);
-            setSelectedTimeSlot(null);
-            setAppointmentDate(getLocalDateYYYYMMDD());
-            router.replace("/dashboard/appointments/book", { scroll: false });
-          }}
-          doctor={selectedDoctor}
-          patients={patientsList}
-          loadingPatients={loadingPatients}
-          selectedPatient={selectedPatient}
-          onPatientChange={handleSelectPatient}
-          preloadedPatient={preloadedPatient ?? null}
-          queryPatientId={queryPatientId}
-          isPatientUser={isPatientUser}
-          onPatientError={(field, msg) => setFieldError(field, msg)}
-          onWalkinDataChange={setWalkinData}
+      {!selectedDoctor ? (
+        <DoctorSlotSelectorStep
+          doctors={doctors}
+          loadingDoctors={loadingDoctors}
+          selectedDoctorId={selectedDoctorId}
+          onDoctorChange={setSelectedDoctorId}
           appointmentDate={appointmentDate}
-          minDate={dhakaToday}
-          onDateChange={setAppointmentDate}
-          selectedTimeSlot={selectedTimeSlot}
-          onTimeSlotChange={setSelectedTimeSlot}
-          visitType={visitType}
-          onVisitTypeChange={setVisitType}
-          chiefComplaint={chiefComplaint}
-          onChiefComplaintChange={setChiefComplaint}
-          internalNotes={internalNotes}
-          onInternalNotesChange={setInternalNotes}
-          paymentMethod={paymentMethod}
-          onPaymentMethodChange={setPaymentMethod}
-          transactionRef={transactionRef}
-          onTransactionRefChange={setTransactionRef}
-          isSubmitting={isSubmitting}
           doctorLeaveOnDate={doctorLeaveOnDate ?? null}
-          selectedDoctorActiveAppt={selectedDoctorActiveAppt}
           errors={errors}
           onError={(field, msg) => setFieldError(field, msg)}
-          onConfirm={handleConfirmBooking}
-          isSandboxOpen={isSandboxOpen}
-          onSandboxClose={() => setIsSandboxOpen(false)}
-          bookingError={submitError}
-          onPaymentSuccess={(res) => {
-            setIsSandboxOpen(false);
-            setPaymentMethod(res.payment_method);
-            setTransactionRef(res.transaction_ref);
-            executeBookingSubmit({
-              payment_method: res.payment_method,
-              transaction_ref: res.transaction_ref,
-              paid_amount: res.paid_amount,
-            });
-          }}
-          slotsData={slotsData ?? null}
-          loadingSlots={loadingSlots}
-          bookedSlotsSet={bookedSlotsSet}
         />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="lg:col-span-8">
+            <BookingDrawer
+              isOpen={true}
+              onClose={() => {}}
+              doctor={selectedDoctor}
+              patients={patientsList}
+              loadingPatients={loadingPatients}
+              selectedPatient={selectedPatient}
+              onPatientChange={handleSelectPatient}
+              preloadedPatient={preloadedPatient ?? null}
+              queryPatientId={queryPatientId}
+              isPatientUser={isPatientUser}
+              onPatientError={(field, msg) => setFieldError(field, msg)}
+              onWalkinDataChange={setWalkinData}
+              appointmentDate={appointmentDate}
+              minDate={dhakaToday}
+              onDateChange={setAppointmentDate}
+              selectedTimeSlot={selectedTimeSlot}
+              onTimeSlotChange={setSelectedTimeSlot}
+              visitType={visitType}
+              onVisitTypeChange={setVisitType}
+              chiefComplaint={chiefComplaint}
+              onChiefComplaintChange={setChiefComplaint}
+              internalNotes={internalNotes}
+              onInternalNotesChange={setInternalNotes}
+              isSubmitting={isSubmitting}
+              doctorLeaveOnDate={doctorLeaveOnDate ?? null}
+              selectedDoctorActiveAppt={selectedDoctorActiveAppt}
+              errors={errors}
+              onError={(field, msg) => setFieldError(field, msg)}
+              onConfirm={handleConfirmBooking}
+              slotsData={slotsData ?? null}
+              loadingSlots={loadingSlots}
+              bookedSlotsSet={bookedSlotsSet}
+              bookingError={submitError}
+            />
+          </div>
+          <div className="lg:col-span-4">
+            <div className="sticky top-4 bg-white border border-slate-200 rounded-2xl p-4">
+              <p className="text-sm font-bold text-slate-800 mb-2">{formatDoctorName(selectedDoctor.first_name, selectedDoctor.last_name)}</p>
+              <p className="text-xs text-slate-500">{selectedDoctor.specialization || selectedDoctor.specialty}</p>
+              <div className="mt-4 space-y-2 text-xs">
+                <div className="flex justify-between"><span>Date</span><span>{appointmentDate}</span></div>
+                <div className="flex justify-between"><span>Time</span><span>{selectedTimeSlot || "-"}</span></div>
+                <div className="flex justify-between"><span>Visit</span><span>{visitType}</span></div>
+              </div>
+              <button
+                type="button"
+                onClick={handleConfirmBooking}
+                disabled={isSubmitting}
+                style={{ backgroundColor: "var(--brand-primary, #0A3161)" }}
+                className="w-full mt-4 py-3 rounded-xl text-white text-sm font-bold"
+              >
+                Confirm Appointment
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

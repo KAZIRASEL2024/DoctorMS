@@ -384,12 +384,12 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
   return (
     <div ref={containerRef} className="relative z-30 w-full">
       {/* Top Tier: Compact Unified Search Bar + Popular Chips */}
-      <div className="relative z-20 max-w-3xl mx-auto">
+      <div className="relative z-20 max-w-xl mx-auto">
         <form
           onSubmit={handleSubmit}
-          className="bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-white/80 p-1.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-1.5 sm:gap-2"
+          className="bg-white/95 backdrop-blur-md shadow-[0_8px_25px_rgba(10,49,97,0.18)] border border-white/90 p-1 flex items-center gap-1.5 rounded-full"
         >
-          {/* 1. Smart Search Input */}
+          {/* 1. Compact Search Input */}
           <div className="relative flex-1 flex items-center min-w-0">
             <Search className="w-4 h-4 text-slate-400 ml-2.5 shrink-0 pointer-events-none" />
             <input
@@ -402,9 +402,9 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
               onFocus={() => {
                 if (query.trim().length > 0) setDropdownOpen(true);
               }}
-              placeholder="Search doctor, specialty, symptom, or lab test..."
-              aria-label="Search doctor, specialty, symptom, or lab test"
-              className="w-full bg-transparent rounded-lg px-2.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              placeholder="Search doctor, specialty, or test..."
+              aria-label="Search doctor, specialty, or test"
+              className="w-full h-9 bg-transparent text-sm pl-3.5 pr-2 text-slate-900 placeholder:text-slate-400 focus:outline-none"
             />
             {query && (
               <button
@@ -421,12 +421,10 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
             )}
           </div>
 
-          {/* Vertical Divider on Tablet/Desktop */}
-          <div className="hidden sm:block w-px h-6 bg-slate-200 shrink-0" />
+          {/* 2. Compact Category Filter */}
+          <div className="hidden sm:block w-px h-9 bg-slate-200 shrink-0" />
           <div className="sm:hidden h-px bg-slate-200 mx-2" />
-
-          {/* 2. Compact Category Select Dropdown */}
-          <div className="sm:w-44 shrink-0 flex items-center">
+          <div className="sm:w-40 shrink-0 flex items-center">
             <select
               value={category}
               onChange={(e) => {
@@ -434,7 +432,7 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
                 if (query.trim().length > 0) setDropdownOpen(true);
               }}
               aria-label="Search category"
-              className="w-full bg-transparent rounded-lg px-2.5 py-2 text-xs sm:text-sm font-semibold text-slate-700 focus:outline-none cursor-pointer"
+              className="w-full h-9 bg-transparent text-sm border-l border-slate-200 px-2.5 text-slate-600 focus:outline-none cursor-pointer"
             >
               <option value="">-- Select Option --</option>
               <option value="ALL">All</option>
@@ -444,33 +442,16 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
             </select>
           </div>
 
-          {/* 3. Action Search Button */}
+          {/* 3. Sleek Pill Search Button */}
           <button
             type="submit"
             aria-label="Search"
-            className="px-4 py-2 rounded-lg bg-[#0A3161] hover:bg-[#0d3e7a] active:bg-[#08264d] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition shrink-0 cursor-pointer"
+            className="h-9 px-4 rounded-full bg-brand-primary hover:bg-brand-primary-hover text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition shrink-0 cursor-pointer"
           >
             <Search className="w-4 h-4" />
             <span>Search</span>
           </button>
         </form>
-
-        {/* Compact Popular Quick-Filter Chips */}
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white/90 drop-shadow-xs mr-0.5">
-            Popular:
-          </span>
-          {POPULAR_CHIPS.map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              onClick={() => handleChipClick(chip)}
-              className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/90 hover:bg-white text-slate-700 hover:text-[#0A3161] border border-white/80 shadow-xs transition cursor-pointer"
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
 
         {/* Live Instant Search Results Dropdown */}
         {dropdownOpen && trimmedQuery.length > 0 && (
@@ -718,84 +699,83 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
 
       {/* Bottom Tier: 4 Evercare-Style Quick-Action Cards */}
       <div className="relative z-10 mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        {/* 1. Book Appointment */}
-        <button
-          type="button"
-          onClick={() => {
-            setDropdownOpen(false);
-            onScrollToDirectory();
-          }}
-          className="group text-left bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer"
-        >
-          <div className="min-w-0">
-            <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-[#0A3161] leading-tight">
-              Book Appointment
-            </div>
-            <div className="text-xs text-slate-600 leading-snug mt-0.5">
-              Consult 130+ Specialists
-            </div>
-          </div>
-          <div className="w-11 h-11 rounded-full bg-[#0A3161] group-hover:bg-[#0d3e7a] text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
-            <Calendar className="w-5 h-5" />
-          </div>
-        </button>
+         <button
+           type="button"
+           onClick={() => {
+             setDropdownOpen(false);
+             onScrollToDirectory();
+           }}
+           className="group text-left bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3 cursor-pointer"
+         >
+           <div className="min-w-0">
+             <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-brand-primary leading-tight">
+               Book Appointment
+             </div>
+             <div className="text-xs text-slate-600 leading-snug mt-0.5">
+               Consult 130+ Specialists
+             </div>
+           </div>
+           <div className="w-11 h-11 rounded-full bg-brand-primary group-hover:bg-brand-primary-hover text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
+             <Calendar className="w-5 h-5" />
+           </div>
+         </button>
 
-        {/* 2. Home Sample Collection */}
-        <Link
-          href="/sample-collection"
-          onClick={() => setDropdownOpen(false)}
-          className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
-        >
-          <div className="min-w-0">
-            <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-[#0A3161] leading-tight">
-              Home Sample Collection
-            </div>
-            <div className="text-xs text-slate-600 leading-snug mt-0.5">
-              Doorstep Lab Pickup
-            </div>
-          </div>
-          <div className="w-11 h-11 rounded-full bg-[#0A3161] group-hover:bg-[#0d3e7a] text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
-            <TestTube className="w-5 h-5" />
-          </div>
-        </Link>
+         {/* 2. Home Sample Collection */}
+         <Link
+           href="/sample-collection"
+           onClick={() => setDropdownOpen(false)}
+           className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
+         >
+           <div className="min-w-0">
+             <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-brand-primary leading-tight">
+               Home Sample Collection
+             </div>
+             <div className="text-xs text-slate-600 leading-snug mt-0.5">
+               Doorstep Lab Pickup
+             </div>
+           </div>
+           <div className="w-11 h-11 rounded-full bg-brand-primary group-hover:bg-brand-primary-hover text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
+             <TestTube className="w-5 h-5" />
+           </div>
+         </Link>
 
-        {/* 3. Online Lab Report */}
-        <Link
-          href={labReportHref}
-          onClick={() => setDropdownOpen(false)}
-          className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
-        >
-          <div className="min-w-0">
-            <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-[#0A3161] leading-tight">
-              Online Lab Report
-            </div>
-            <div className="text-xs text-slate-600 leading-snug mt-0.5">
-              Patient Portal Access
-            </div>
-          </div>
-          <div className="w-11 h-11 rounded-full bg-[#0A3161] group-hover:bg-[#0d3e7a] text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
-            <FileText className="w-5 h-5" />
-          </div>
-        </Link>
+         {/* 3. Online Lab Report */}
+         <Link
+           href={labReportHref}
+           onClick={() => setDropdownOpen(false)}
+           className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
+         >
+           <div className="min-w-0">
+             <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-brand-primary leading-tight">
+               Online Lab Report
+             </div>
+             <div className="text-xs text-slate-600 leading-snug mt-0.5">
+               Patient Portal Access
+             </div>
+           </div>
+           <div className="w-11 h-11 rounded-full bg-brand-primary group-hover:bg-brand-primary-hover text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
+             <FileText className="w-5 h-5" />
+           </div>
+         </Link>
 
-        {/* 4. Live Queue TV */}
-        <Link
-          href="/queue/display"
-          onClick={() => setDropdownOpen(false)}
-          className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
-        >
-          <div className="min-w-0">
-            <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-[#0A3161] leading-tight">
-              Live Queue TV
-            </div>
-            <div className="text-xs text-slate-600 leading-snug mt-0.5">
-              Real-Time OPD Tokens
-            </div>
-          </div>
-          <div className="w-11 h-11 rounded-full bg-[#0A3161] group-hover:bg-[#0d3e7a] text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
-            <Tv className="w-5 h-5" />
-          </div>
-        </Link>
+         {/* 4. Live Queue TV */}
+         <Link
+           href="/queue/display"
+           onClick={() => setDropdownOpen(false)}
+           className="group bg-white hover:bg-slate-50 rounded-xl px-4 py-3.5 shadow-lg border border-slate-100 hover:-translate-y-0.5 hover:shadow-xl transition-all duration-200 flex items-center justify-between gap-3"
+         >
+           <div className="min-w-0">
+             <div className="text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-brand-primary leading-tight">
+               Live Queue TV
+             </div>
+             <div className="text-xs text-slate-600 leading-snug mt-0.5">
+               Real-Time OPD Tokens
+             </div>
+           </div>
+           <div className="w-11 h-11 rounded-full bg-brand-primary group-hover:bg-brand-primary-hover text-white flex items-center justify-center shrink-0 shadow-sm group-hover:scale-105 transition-all duration-200">
+             <Tv className="w-5 h-5" />
+           </div>
+         </Link>
       </div>
     </div>
   );

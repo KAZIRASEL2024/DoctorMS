@@ -84,26 +84,41 @@
 - **Frontend:** `/dashboard/billing` has live Subtotal/Discount(%)/Net Payable/Initial Paid/Remaining Due calc with a "Requires Admin Approval" warning for >10%, a **Due** filter, a **Collect Due & Print Receipt** modal, a **Cancel / Refund** modal (mandatory reason), and a **Cancellation & Refund Log** tab.
 
 ### Homepage Unified Search & Quick-Action Hub
-- **Standard Unified Container Grid & Top Navy Bar (`PublicNavbar` & `frontend/src/app/page.tsx`):** Enforces `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full` identically across the top deep-navy emergency bar (`bg-[#0A3161]`, `24/7 Emergency ICU Hotline` on the left, address & `info@mirhealth.com` on the right), the white `PublicNavbar` (**Mir Health** brand block on the left, `Home`, `About Us`, `Doctors`, `Departments`, `Lab Facilities`, `Nurse` centered, and a deep-navy `#0A3161` `Contact` button on the right), the hero Search & Quick-Action dock, the Facilities & Specialties Showcase, the Doctor Consultation Directory (`#specialties`), Lab Facilities (`#features`), and Footer.
+- **Standard Unified Container Grid & Top Navy Bar (`PublicNavbar` & `frontend/src/app/page.tsx`):** Enforces `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full` identically across the top deep-navy emergency bar (`bg-[#0A3161]`, `24/7 Emergency ICU Hotline` on the left, address & `info@mirhealth.com` on the right), the white `PublicNavbar` (**Mir Health** brand block on the left, `Home`, `About Us`, `Doctors`, `Departments`, `Lab Facilities`, `Nurse` centered, and a deep-navy `#0A3161` `Contact` button on the right), the hero Search & Quick-Action dock, the Facilities & Specialties Showcase, the Doctor Consultation Directory (`#specialties`), Health Check Packages, and Footer.
+- **Logo Click Behavior (`PublicNavbar` / `frontend/src/components/layout/public-navbar.tsx`):** The **Mir Health** brand logo link (`href="/"`) now uses an `onClick={(e) => { e.preventDefault(); window.location.href = "/"; }}` handler to force a full browser refresh/navigation. Clicking the logo while already on `/` performs a crisp page reload (resetting search filters, scroll position, hero slider state, and any client-side UI state), and clicking it from any sub-page navigates cleanly to `/` with a full page load instead of Next.js client-side routing.
 - **Footer Testing Sign-In Link:** The bottom bar of public footers (`frontend/src/app/page.tsx`, `specialties/page.tsx`, `lab-facilities/page.tsx`, `nurses/page.tsx`) includes a compact `Staff / Admin Sign In` link to `/login` (marked `{/* Temporary testing login link */}`).
-- **Bright Hero Slider with Two-Tier Bottom Dock (`frontend/src/app/page.tsx` & `frontend/src/components/home/UnifiedSearchGateway.tsx`):** The hero banner (`min-h-[480px] sm:h-[540px]`, `relative z-20`, strictly below `PublicNavbar`'s `z-[100]`) runs a 4-slide cross-fade medical background carousel (`opacity` transition every `5000ms` — starting with `/images/medical-team.jpg`, merging `settings.hero_image_url` if uploaded in clinic CMS settings, plus Diagnostic Lab, Specialist Consultation, and Patient Care scenes) with only a light bottom gradient (`bg-gradient-to-t from-slate-950/60 via-transparent to-transparent`), subtle upper-edge chevrons, and bottom pagination dots so the upper photography stays bright and unobstructed. Near the bottom (`sm:absolute sm:inset-x-0 sm:bottom-5`), a two-tier dock anchors:
-  1. **Top Tier (Compact Unified Search Bar):** `max-w-3xl mx-auto bg-white/95 backdrop-blur-md rounded-xl shadow-lg border border-white/80 p-1.5` with `"Search doctor, specialty, symptom, or lab test..."`, `-- Select Option --` (`All`, `Doctor`, `Department`, `Diagnostic / Lab Test`), `#0A3161` `Search` button, compact **Popular** quick-filter chips, symptom-to-department smart mapping, and live instant search dropdown.
+- **Bright Healing Hero Slider with Ultra-Light Vignette & Two-Tier Bottom Dock (`frontend/src/app/page.tsx` & `frontend/src/components/home/UnifiedSearchGateway.tsx`):** The hero banner (`min-h-[480px] sm:h-[540px]`, `relative z-20`, strictly below `PublicNavbar`'s `z-[100]`) runs a text-free, face-free 5-slide cross-fade clinical environment carousel (`opacity` `duration-1000` every `5500ms` — Luxury Sunlit Hospital Suite & Bed, Welcoming Hospital Reception & Atrium, Modern Operation Theater & Surgical Suite, Mental Wellness & Peaceful Recovery Care, and Bright Automated Diagnostic & Lab Center, merging `settings.hero_image_url` if uploaded in clinic CMS settings) topped only by an ultra-light bottom-only vignette (`bg-gradient-to-t from-slate-900/30 via-transparent to-transparent`), subtle upper-edge chevrons, and bottom pagination dots with zero overlay headlines or promotional text so the upper 80% of every photograph stays bright, airy, and natural. Near the bottom (`sm:absolute sm:inset-x-0 sm:bottom-5`), a two-tier dock anchors:
+  1. **Top Tier (Compact Pill-Shaped Modern Search Bar):** `max-w-xl mx-auto bg-white/95 backdrop-blur-md shadow-[0_8px_25px_rgba(10,49,97,0.18)] border border-white/90 p-1 flex items-center gap-1.5 rounded-full` with compact input (`h-9 text-xs sm:text-sm pl-3.5 pr-2`, placeholder `"Search doctor, specialty, or test..."`), category filter (`h-9 text-xs border-l border-slate-200 px-2.5 bg-transparent text-slate-600`), and sleek pill `Search` button (`h-9 px-4 rounded-full bg-[#0A3161] hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5`). Ultra-compact **Popular** quick chips directly below (`mt-2 flex flex-wrap items-center justify-center gap-1.5`, with `bg-slate-900/45 backdrop-blur-sm text-white px-2.5 py-0.5 rounded-full` on the `POPULAR:` label and `text-[11px] px-2.5 py-0.5 rounded-full bg-white/85 hover:bg-white text-slate-700 shadow-sm` chips) stay crisp and readable even over bright sunlit photos.
   2. **Bottom Tier (4 Evercare-Style Quick-Action Cards):** `mt-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5` of crisp white cards with uppercase `#0A3161` titles, subtitles, and right-aligned circular `#0A3161` icon badges (`w-11 h-11 rounded-full`) — **Book Appointment** (smooth-scrolls to `#specialties`), **Home Sample Collection** (`/sample-collection`), **Online Lab Report** (`/login` or `/patient/lab-reports` / `/dashboard/lab-reports` when signed in), and **Live Queue TV** (`/queue/display`).
 - **Action Search Button Behavior:** Submitting with `Doctor` or default (`""`/`All`) syncs the query & matched/symptom-mapped specialty into `DoctorDirectory` (`frontend/src/components/doctors/doctor-directory.tsx`, which also supports `?q=` / `?specialty=` on `/specialties`) and smoothly scrolls to `#specialties`; `Department` navigates to `/departments`; `Diagnostic / Lab Test` navigates to `/lab-facilities`.
+- **Paginated Doctor Directory (`DoctorDirectory` / `frontend/src/components/doctors/doctor-directory.tsx`):** The "Specialized Care & Doctor Chambers" section now renders **9 doctors per page** (3×3 responsive grid) with clean, industry-standard numbered pagination. A `doctorPage` state (default `1`) and `DOCTORS_PER_PAGE = 9` are maintained; the page resets to `1` automatically when the user types in the search input, changes the specialty filter, or clicks **`Reset Filters`**. Below the grid (when `totalPages > 1`), a pagination bar shows: left — subtle count indicator (`Showing X–Y of Z specialists`); right — `← Prev`, compact page numbers with ellipsis (`1, 2, 3 ... N`), and `Next →`. The active page uses the primary deep-navy/teal badge (`bg-[#0A3161] text-white shadow-sm`); inactive buttons use crisp white pills (`bg-white border border-slate-200 text-slate-700 hover:bg-slate-50`). Clicking any page button smoothly scrolls to the top of the `#specialties` section. A secondary **`View All Doctors Directory →`** link (`/doctors`) sits below the pagination for the dedicated full-page directory.
 - **"Why Choose Mir Health" Introduction Section (`frontend/src/app/page.tsx`):** Centered editorial section (`bg-white py-14 sm:py-16 border-b border-slate-100`, `max-w-4xl mx-auto px-4 sm:px-6 text-center`) positioned directly below the hero slider and above `FacilitiesAndSpecialtiesShowcase`, featuring the `#0A3161` heading, multidisciplinary care overview, and a 4-item trust highlight bar (`130+ Senior Specialists`, `24+ Clinical Departments`, `24/7 Emergency & ICU`, `ISO-Standard Automated Lab`).
 
 ### Homepage Facilities & Specialties Showcase
 - **Component & Placement:** `frontend/src/components/home/FacilitiesAndSpecialtiesShowcase.tsx` is rendered in `frontend/src/app/page.tsx` inside the unified `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full` container, directly between the **"Why Choose Mir Health"** clinical trust section and the **Specialized Care & Doctor Chambers** directory (`#specialties` / `#doctor-directory`).
-- **Comprehensive Healthcare & Diagnostic Facilities Grid:** 4-column responsive service cards (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) with hover lift, teal/blue medical icons, and `"Explore ->"` triggers:
-  1. **Specialist Doctors & OPD** (smooth-scrolls to `#doctor-directory` / `#specialties`)
-  2. **Advanced Pathology & Lab** (`/lab-facilities`)
-  3. **Home Sample Collection** (`/sample-collection`)
-  4. **Dedicated Nursing Care** (`/nurses`)
-  5. **24/7 Emergency & ICU** (`/departments/accident-emergency`)
-  6. **Health Checkup Packages** (`/lab-facilities`)
-  7. **Online Digital Reports** (`/login`)
-  8. **Clinical Departments Directory** (`/departments`)
-- **Centers of Excellence & Clinical Specialties Grid:** 12 core department cards (`Cardiology`, `Medicine`, `Gynaecology & Obstetrics`, `Orthopaedics`, `Pediatrics`, `Neurology`, `Gastroenterology`, `Dermatology`, `ENT`, `Urology`, `Diabetes & Endocrinology`, `Physical Medicine`) plus a full-width **"View All 24+ Departments"** card (`/departments`). Each card displays a dedicated medical icon, department name, live specialist doctor count (mapped from `/public/departments` with `/doctors` fallback), and links directly to `/departments/[slug]`.
+- **Our Specialities Split Layout (Evercare Hospital-Style):** 12-column split (`grid-cols-1 lg:grid-cols-12 gap-7 items-stretch`):
+  - **Left Portrait (`lg:col-span-4`):** Warm doctor-patient consultation photo inside `h-full min-h-[470px] rounded-2xl overflow-hidden shadow-md` with `w-full h-full object-cover` (zero white gap at bottom).
+  - **Right Specialities Grid (`lg:col-span-8 flex flex-col justify-between`):**
+    - Heading: **`Our Specialities`** (`text-3xl font-bold text-[#0A3161] mb-4`).
+    - **5-Column × 3-Row Grid (`grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5`):** 15 clinical departments per page; each tile (`flex h-[142px] w-full flex-col items-center justify-center space-y-3 rounded-xl border border-slate-200/80 bg-[#F7FAFF] px-2.5 py-3.5 text-center transition-all duration-200 hover:bg-[#0A3161] hover:border-[#0A3161] hover:shadow-lg group`) has `w-8 h-8` (`32px`) medical icon (`text-[#0A3161] group-hover:text-white`) and centered name (`text-xs sm:text-[13px] font-semibold leading-snug text-slate-800 group-hover:text-white`).
+    - **Bottom Controls:** Circular pagination arrows (`w-10 h-10 rounded-full border border-slate-300 bg-white text-slate-700 hover:bg-[#0A3161] hover:text-white hover:border-[#0A3161] flex items-center justify-center shadow-sm transition-all`) + solid **`View All Specialities`** CTA (`bg-[#0A3161] hover:bg-teal-800 text-white px-6 py-2.5 rounded-lg text-sm font-semibold`).
+- **Comprehensive Healthcare & Diagnostic Facilities Grid** (rendered below `Our Specialities`): 4-column responsive service cards (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4`) with hover lift, teal/blue medical icons, and `"Explore ->"` triggers (same 8 facilities as before).
+
+### Homepage Health Check Packages Showcase
+- **Component & Placement:** Rendered directly in `frontend/src/app/page.tsx` (no separate component) inside `max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full py-14`, positioned below `FacilitiesAndSpecialtiesShowcase` and above the **Specialized Care & Doctor Chambers** directory.
+- **Section Heading:** **`Health Check Packages`** (`text-3xl font-bold text-[#0A3161] mb-8`).
+- **4-Column × 2-Row Image Overlay Grid** (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5`): 8 package cards with exact Evercare Hospital styling:
+  1. **EXECUTIVE HEALTH CHECK** — `(MALE / FEMALE)` — ৳8,500
+  2. **HEART CHECK** — `(FOR MEN)` — ৳6,200
+  3. **HEART CHECK** — `(FOR WOMEN)` — ৳6,500
+  4. **WHOLE BODY CHECK** — `(FOR MEN ABOVE 45 YEARS)` — ৳11,500
+  5. **WHOLE BODY CHECK** — `(FOR MEN BELOW 45 YEARS)` — ৳9,200
+  6. **WHOLE BODY CHECK** — `(FOR WOMEN ABOVE 45 YEARS)` — ৳12,000
+  7. **WHOLE BODY CHECK** — `(FOR WOMEN BELOW 45 YEARS)` — ৳9,500
+  8. **HEALTH CHECK GENERAL** — `(MALE / FEMALE BELOW 40)` — ৳4,500
+- **Card Visual Styling:** Tall portrait (`relative h-[280px] rounded-xl overflow-hidden shadow-md border border-slate-200/70 group cursor-pointer`) with clinical photograph (`w-full h-full object-cover group-hover:scale-105 transition-transform duration-500`), deep-navy bottom overlay (`absolute inset-0 bg-gradient-to-t from-[#0A3161] via-[#0A3161]/70 to-transparent`), bottom-left text block (`p-5 flex flex-col justify-end h-full`): title (`text-sm font-bold uppercase tracking-wide text-white`), subtitle (`text-[11px] font-medium uppercase tracking-wider text-slate-200 mt-0.5`), **`See Package`** action (`mt-2.5 inline-flex items-center text-xs font-semibold text-sky-300 group-hover:text-white group-hover:underline transition-colors`), price badge (`font-mono font-bold text-white text-sm ml-auto`).
+- **Interactive Modal:** Clicking any card or **`See Package`** opens a centered white modal (`max-w-2xl max-h-[90vh] overflow-y-auto bg-white rounded-2xl shadow-xl`) showing package price, full included diagnostic tests list (checkmarked grid), and two action buttons: **`Book Home Sample`** (emerald, navigates to `/sample-collection`) and **`Book at Diagnostic Center`** (navy `#0A3161`, navigates to `/lab-facilities`).
+- **View All Packages CTA:** Centered below grid (`mt-9 text-center`) — solid button (`bg-[#0A3161] hover:bg-teal-800 text-white px-7 py-2.5 rounded-lg text-sm font-semibold shadow-sm transition-colors`) linking to `/lab-facilities`.
 
 ### Home Sample Collection Booking
 - **Sample Collection Access:** Accessible directly from the homepage **Home Sample Collection** Quick-Service card and **Home Sample** quick-filter chip, linking to `/sample-collection`. The `Mir Health` navbar title and tagline fit cleanly without overlapping adjacent nav links.
@@ -411,3 +426,284 @@ A patient cannot have overlapping active appointments with different doctors:
 Run `alembic upgrade head` (automatically executed on backend container startup via `docker compose`) to apply the patient concurrent booking exclusion constraint migration.
 
 
+---
+
+## 9. Typography Scale & Readability Upgrade (Evercare Hospital Parity)
+
+**Objective:** Upgrade typography scale, font sizes, and text contrast across `frontend/src/components/layout/public-navbar.tsx`, `frontend/src/app/page.tsx`, `frontend/src/components/home/FacilitiesAndSpecialtiesShowcase.tsx`, `frontend/src/components/home/UnifiedSearchGateway.tsx`, and `frontend/src/app/globals.css` to match the crisp, comfortable readability of Evercare Hospital.
+
+### Changes Applied
+
+#### PublicNavbar (`frontend/src/components/layout/public-navbar.tsx`)
+- **Top utility bar text:** `text-[13px] font-medium` (was `text-xs`)
+- **Brand title:** `text-xl font-bold text-[#0A3161]` (was `text-base sm:text-lg font-bold text-slate-900`)
+- **Brand tagline:** `text-xs font-medium text-slate-600` (was `text-[11px] text-slate-500`)
+- **Desktop nav links:** `text-[15px] font-semibold text-slate-800 hover:text-[#0A3161]` with `gap-6` spacing (was `text-sm font-medium` with `gap-1 lg:gap-2`)
+- **Dropdown triggers (About Us, Departments):** `text-[15px] font-semibold text-slate-800` with `px-3 py-2` padding, `w-5 h-5` icons (was `px-2.5 py-1.5`, `w-4 h-4`)
+- **Mobile nav links:** `text-base font-semibold` with `w-5 h-5` icons (was `text-sm`, `w-4 h-4`)
+- **Contact button:** `text-[15px] font-semibold px-5 py-2.5` with `w-5 h-5` icon (was `text-sm px-4 py-2`, `w-4 h-4`)
+
+#### Homepage (`frontend/src/app/page.tsx`)
+- **Top Emergency Bar:** `text-[13px] font-medium` (was `text-xs`)
+- **Why Choose Mir Health heading:** `text-3xl sm:text-[36px] font-bold text-[#0A3161]` (was `text-3xl sm:text-4xl`)
+- **Why Choose body copy:** `text-[15px] sm:text-base text-slate-700 leading-7 max-w-4xl mx-auto` (was `text-sm sm:text-base text-slate-600 leading-relaxed`)
+- **Health Check Packages heading:** `text-3xl sm:text-[34px] font-bold text-[#0A3161]` (was `text-3xl`)
+- **Package card titles:** `text-[15px] font-bold uppercase tracking-wide text-white` (was `text-sm`)
+- **Package card subtitles:** `text-xs font-medium uppercase tracking-wider text-slate-200` (was `text-[11px]`)
+
+#### Facilities & Specialties Showcase (`frontend/src/components/home/FacilitiesAndSpecialtiesShowcase.tsx`)
+- **Our Specialities heading:** `text-3xl sm:text-[34px] font-bold text-[#0A3161]` (was `text-3xl`)
+- **Specialty tile labels:** `text-sm font-semibold` (was `text-xs sm:text-[13px]`)
+- **Comprehensive Healthcare heading:** `text-3xl sm:text-[34px] font-bold text-[#0A3161]` (was `text-3xl font-extrabold text-slate-900`)
+- **Facilities body copy:** `text-[15px] sm:text-base text-slate-700 leading-7 max-w-4xl mx-auto` (was `text-sm text-slate-600`)
+- **Hero quick-action cards (facility tiles):**
+  - Titles: `text-[14px] sm:text-[15px] font-bold tracking-wide uppercase text-[#0A3161]` (was `text-base font-extrabold`)
+  - Subtitles: `text-[13px] font-medium text-slate-600` (was `text-xs sm:text-sm`)
+
+#### Unified Search Gateway (`frontend/src/components/home/UnifiedSearchGateway.tsx`)
+- **Search input:** `text-sm` (was `text-xs sm:text-sm`)
+- **Category select:** `text-sm font-semibold` (was `text-xs`)
+- **Quick-action cards (bottom tier):**
+  - Titles: `text-xs sm:text-[13px] font-extrabold uppercase tracking-wide text-[#0A3161]` (unchanged — already at target size)
+  - Subtitles: `text-xs text-slate-600` (unchanged — already at target size)
+
+#### Global Styles (`frontend/src/app/globals.css`)
+- Base body font: `Plus Jakarta Sans` + `Inter` with `font-feature-settings: "rlig" 1, "calt" 1, "tnum" 1`, `-webkit-font-smoothing: antialiased`, `-moz-osx-font-smoothing: grayscale`
+- iOS Safari auto-zoom prevention: enforces `font-size: 16px !important` on form inputs ≤ 640px
+- Table typography: `thead th` at `text-xs font-bold uppercase tracking-wider`, `tbody td` at `text-sm font-semibold`
+
+### Verification
+- `npx tsc --noEmit` ✅ passes with zero errors
+- `docker compose up -d --build frontend` ✅ builds successfully, containers healthy
+- All existing features and layouts on the `account` branch preserved
+
+---
+
+## 10. Homepage Decluttering — Doctor Directory Removed
+
+**Objective:** Remove the redundant `"Specialized Care & Doctor Chambers"` doctor directory section from the Mir Health homepage (`frontend/src/app/page.tsx`) to create a cleaner, more focused landing page that transitions smoothly from facilities showcase to footer.
+
+### Changes Applied
+
+#### Homepage (`frontend/src/app/page.tsx`)
+- **Removed:** Entire "Specialties & Doctor Directory Section" (`<section id="specialties">` with `DoctorDirectory` component)
+- **Removed:** Local directory search/filter/pagination state variables:
+  - `directorySearchQuery`
+  - `directoryCategory` 
+  - `directorySyncKey`
+- **Removed:** `DoctorDirectory` import
+- **Modified:** `scrollToDirectory()` now navigates to `/doctors` page via `window.location.href = "/doctors"`
+- **Modified:** `handleApplyDoctorSearch()` now navigates to `/doctors` with query parameters (`?q=<query>&specialty=<specialty>`) instead of setting local state and scrolling
+
+#### Preserved (Unchanged)
+- **Dedicated `/doctors` page** (`frontend/src/app/doctors/page.tsx`) — full doctor directory with search, specialty filter, and pagination
+- **Top navbar `Doctors` link** — navigates to `/doctors`
+- **Hero `BOOK APPOINTMENT` quick-action card** — calls `scrollToDirectory()` which now navigates to `/doctors`
+- **Hero unified search bar live doctor search** — instant dropdown results remain intact; form submission navigates to `/doctors` with search params
+
+### Result
+The homepage now flows cleanly:
+1. Hero slider with two-tier search/quick-action dock
+2. "Why Choose Mir Health" trust section
+3. Facilities & Specialties Showcase (Our Specialities + Comprehensive Healthcare)
+4. Health Check Packages
+5. Footer
+
+No redundant doctor directory duplication between homepage and dedicated `/doctors` page.
+
+### Verification
+- `npx tsc --noEmit` ✅ passes with zero errors
+- `docker compose up -d --build frontend` ✅ builds successfully, containers healthy
+- Homepage renders without doctor directory section
+- `/doctors` page fully functional with all search/filter/pagination features
+- Hero search bar and BOOK APPOINTMENT card navigate correctly to `/doctors`
+
+---
+
+## 11. Shasthoshongi — Specialist Health Tips & Clinical Insights
+
+**Objective:** Add an Evercare-style "Shasthoshongi" (Specialist Doctor Health Tips & Clinical Insights) section to the bottom of the Mir Health homepage, with full readable specialist health tip documentation when clicking **`Read More`**.
+
+### New Files Created
+
+#### Health Tips Data (`frontend/src/data/healthTips.ts`)
+- Structured TypeScript interface `HealthTip` with slug, title, shortDescription, date, image, author (name, qualifications, role, specialty), and rich content (overview, keySymptoms, preventiveHabits, whenToSeeSpecialist, clinicalTakeaway, relatedTips)
+- 6 comprehensive specialist articles authored by Mir Health consultants:
+  1. **Heart Health Essentials** — Dr. Imran Karim (Cardiology)
+  2. **Breathing Better: Lung Health** — Dr. Rehana Begum (Pulmonology)
+  3. **Cancer Prevention & Early Detection** — Dr. Farzana Haque (Oncology)
+  4. **Joint Health for Life** — Dr. Tanvir Hoque (Orthopaedics)
+  5. **Diabetes & Thyroid Mastery** — Dr. Nadia Rahman (Endocrinology)
+  6. **Protecting Your Brain: Stroke Prevention** — Dr. Kamal Mahmud (Neurology)
+- Helper functions: `getHealthTipBySlug()`, `getRelatedHealthTips()`
+
+#### Homepage Shasthoshongi Section (`frontend/src/app/page.tsx`)
+- Added import for `healthTips` from `@/data/healthTips`
+- New section placed after Facilities Showcase and before Health Check Packages
+- Heading: **`Shasthoshongi`** (`text-3xl sm:text-[34px] font-bold text-[#0A3161] mb-8`)
+- **3-column × 2-row grid** (`grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6`) of 6 specialist health articles
+- **Card Anatomy (Exact Evercare Shasthoshongi Match):**
+  - **Top Visual Banner** (`relative h-52 bg-gradient-to-r from-sky-100 via-slate-100 to-blue-50 overflow-hidden flex items-end justify-between px-4 pt-4`):
+    - Top-right subtle **`Mir Health`** badge
+    - Left: Crisp clinical doctor portrait (`h-44 w-36 object-cover object-top rounded-t-lg`)
+    - Right: Overlapping deep-navy credential card (`bg-[#0A3161]/95 text-white p-3.5 rounded-lg shadow-md max-w-[56%] mb-5`) with doctor name, qualifications, and role
+  - **Bottom White Content Area** (`p-5 bg-white border-t border-slate-100`):
+    - Date badge: `inline-block border border-slate-200 rounded px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-3`
+    - Article Headline: `text-base font-bold text-slate-900 leading-snug line-clamp-2 group-hover:text-[#0A3161]`
+    - Action Link: **`Read More`** (`mt-3 inline-block text-sm font-semibold text-sky-600 group-hover:text-[#0A3161] group-hover:underline`) + BookOpen icon
+- **View All Health Tips CTA** button linking to `/health-tips`
+
+#### Health Tips Listing Page (`frontend/src/app/health-tips/page.tsx`)
+- Full-width hero banner with gradient background and subtle pattern overlay
+- Back to Home link, page title **`Shasthoshongi`**, descriptive subtitle
+- Identical 3-column grid of all 6 health tip cards
+- CTA to return to homepage
+
+#### Individual Health Tip Detail Page (`frontend/src/app/health-tips/[slug]/page.tsx`)
+- Dynamic route using Next.js 15 async params (`params: Promise<{ slug: string }>`)
+- **Article Header** with gradient hero image, date, read time, and author card (photo, name, qualifications, role)
+- **Full Clinical Content Sections:**
+  - **Overview** — Rich prose introduction
+  - **Key Symptoms to Watch** — Rose-tinted cards with AlertTriangle icons
+  - **Preventive Daily Habits** — Emerald-tinted cards with CheckCircle2 icons
+  - **When to See a Specialist** — Sky-tinted cards with User icons
+  - **Clinical Takeaway** — Full-width gradient card with Brain icon, author's personal clinical wisdom
+- **Dual CTA Buttons:** `Book Appointment with This Specialist` (deep-navy, links to `/doctors`) + `Back to All Health Tips` (outline)
+- **Related Health Tips** section (3-column grid of related articles from `relatedTips` array)
+- Consistent footer and navbar across all pages
+
+### Verification
+- `npx tsc --noEmit` ✅ passes with zero errors
+- `docker compose up -d --build frontend` ✅ builds successfully, containers healthy
+- Homepage Shasthoshongi section renders correctly with 6 cards
+- `/health-tips` listing page displays all 6 articles
+- Individual detail pages (`/health-tips/heart-health-essentials`, etc.) render full clinical content
+- Navigation flow: Homepage → Card/Read More → Detail Page → Book Appointment / Related Tips
+- All existing features and layouts on the `account` branch preserved
+
+---
+
+## 12. Shasthoshongi Author Portrait Fix — Unique Gender-Matched Single-Doctor Photos
+
+**Objective:** Replace all 6 health tip author images with unique, verified, gender-matched single-doctor professional portraits (white coat / stethoscope, zero rooms, zero brain models, zero multi-doctor group shots, zero repeated URLs).
+
+### Changes Applied
+
+#### Health Tips Data (`frontend/src/data/healthTips.ts`)
+- **Card 1 — Dr. Imran Karim (Male, Cardiology):** `https://images.unsplash.com/photo-1612349317150-e413f6a5b16d` — Senior male cardiologist in white coat with stethoscope
+- **Card 2 — Dr. Rehana Begum (Female, Pulmonology):** `https://images.unsplash.com/photo-1594824476967-48c8b964273f` — Senior female pulmonologist in clinical coat
+- **Card 3 — Dr. Farzana Haque (Female, Medical Oncology):** `https://images.unsplash.com/photo-1582750433449-648ed127bb54` — Female oncologist in professional white coat (distinct from Card 2)
+- **Card 4 — Dr. Tanvir Hoque (Male, Orthopaedics):** `https://images.unsplash.com/photo-1622253692010-333f2da6031d` — Male orthopaedic surgeon in white coat (distinct from Card 1)
+- **Card 5 — Dr. Nadia Rahman (Female, Endocrinology & Diabetes):** `https://images.unsplash.com/photo-1584515933487-779824d29309` — Solo female endocrinologist portrait (replaced 3-doctor group photo)
+- **Card 6 — Dr. Kamal Mahmud (Male, Neurology):** `https://images.unsplash.com/photo-1579684385127-1ef15d508118` — Senior male neurologist portrait (replaced living room photo; distinct from Cards 1 & 4)
+
+#### Portrait Framing Verification
+- Card banner uses `h-44 w-36 object-cover object-top rounded-t-lg shrink-0` for clean face/shoulder framing beside `#0A3161` credential badge
+- Detail page (`/health-tips/[slug]`) renders same portrait at `w-full h-full object-cover` in hero and `w-20 h-20 rounded-xl` in author card
+- All 6 URLs verified `HTTP 200 OK` and 100% unique (no duplicates across the 6 cards)
+
+### Verification
+- `npx tsc --noEmit` ✅ passes with zero errors
+- `docker compose up -d --build frontend` ✅ builds successfully, containers healthy
+- Homepage Shasthoshongi section: 6 unique portraits render correctly
+- `/health-tips` listing page: all 6 unique images display in grid
+- Individual detail pages: author portraits render cleanly in hero and author card
+- All existing features and layouts on the `account` branch preserved
+
+---
+
+## 13. Master Brand Color CSS Variable System & Template Customizer Integration
+
+---
+
+## 14. Real-Time OPD Queue System (Live Sync Across 3 Portals)
+
+**Objective:** A unified, role-aware Real-Time OPD Queue System spanning Public Queue TV, Doctor Portal, and Patient Portal with live synchronization across all three views.
+
+### Public Queue TV — `/queue/display`
+- **Doctor selector dropdown:** Lists all active, bookable doctors for the clinic tenant (from `PublicDoctorSummary`).
+- **Date picker:** View any date's queue (defaults to today).
+- **NOW SERVING banner:** Shows the current token being attended.
+- **Serial board grid:** Displays called/in-consultation tokens with large token numbers and patient names.
+- **10s auto-refresh toggle:** Live refresh on/off.
+- **Endpoint:** `GET /api/v1/public/queue` (unauthenticated; returns `PublicDoctorQueueResponse` with doctors list + selected doctor's queue).
+- **Role:** Public (no login required).
+
+### Doctor Portal — `/dashboard/doctor/queue`
+- **Now Serving card:** Token currently in consultation.
+- **Call Next button:** Advances the queue — moves the first `WAITING` token to `CALLED` (`POST /queue/call-next`).
+- **Per-row status controls:** Start consultation (`IN_CONSULTATION`), Complete, Skip.
+- **KPI cards:** Now Serving token, Total Queued, In Consultation count.
+- **Queue table:** Token, Patient, MRN, Time Slot, Status, Action — 10s auto-refresh.
+- **Endpoint:** `GET /queue/my-doctor-queue` (doctor-authenticated; returns `DoctorQueueResponse`).
+- **Role:** DOCTOR, CLINIC_ADMIN.
+
+### Patient Portal — `/dashboard/patient/queue`
+- **Active tracker card:** Doctor & chamber, your serial token, now-serving token, patients ahead, estimated wait time.
+- **Live serial list:** All appointments for the patient's doctor with your row highlighted (brand-tinted).
+- **Status badges:** Waiting / Next / In Consultation / Completed / Skipped.
+- **Endpoint:** `GET /queue/my-patient-queue` (patient-authenticated; returns `PatientQueueResponse`).
+- **Role:** PATIENT.
+
+### Backend Endpoints (`backend/app/api/v1/queue.py`)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/api/v1/public/queue` | None | Public doctor queue + doctor selector list |
+| `GET` | `/queue/my-doctor-queue` | Doctor/Clinic Admin | Logged-in doctor's queue for a date |
+| `POST` | `/queue/call-next` | Doctor/Clinic Admin | Call next waiting token |
+| `PATCH` | `/queue/{appointment_id}/status` | Doctor/Clinic Admin | Update token status |
+| `GET` | `/queue/my-patient-queue` | Patient | Patient's active/upcoming queue |
+
+### Status Mapping
+| Backend `QueueStatus` | Public Display | Doctor/Patient Display |
+|----------------------|----------------|----------------------|
+| `WAITING` | `WAITING` | `WAITING` |
+| `CALLED` | `NEXT` | `CALLED` |
+| `WITH_DOCTOR` | `IN_CONSULTATION` | `IN_CONSULTATION` |
+| `COMPLETED` | `COMPLETED` | `COMPLETED` |
+| `SKIPPED` | `SKIPPED` | `SKIPPED` |
+
+### Multi-Tenancy & RBAC
+- All doctor/patient endpoints are scoped by `clinic_id` via `TenantContext` — no cross-clinic data leakage.
+- `require_roles([ClinicRole.DOCTOR, ClinicRole.CLINIC_ADMIN])` guards mutation endpoints.
+- Patient endpoint enforces `SystemRole.PATIENT` / `tenant.is_patient`.
+
+### Frontend Types (`frontend/src/types/index.ts`)
+- `PublicDoctorSummary`, `PublicQueueToken`, `PublicDoctorQueueResponse`
+- `DoctorQueueToken`, `DoctorQueueResponse`
+- `PatientQueueAppointment`, `PatientQueueResponse`
+- `CallNextRequest`
+
+### Sidebar Navigation
+- **Doctor sidebar:** Added "Live Queue TV" → `/dashboard/doctor/queue` (TV icon).
+- **Patient sidebar:** Added "Live Queue TV" → `/dashboard/patient/queue` (TV icon).
+
+### Verification
+- `npx tsc --noEmit` ✅ passes with zero errors
+- `GET /api/v1/public/queue` ✅ returns `200 OK` (doctors list + queue)
+- Backend container `doctorms-backend-dev` ✅ healthy
+- All existing RBAC guards, `clinic_id` isolation, and UI design on the `account` branch preserved
+
+---
+
+## 15. CI/CD, Repository Hygiene & Production Readiness
+
+### Automated CI Gate (`.github/workflows/ci.yml`)
+Runs on every `push` and `pull_request` to `main` and `account` with two parallel jobs:
+- **`backend-ci`** — Python 3.11, installs `backend/requirements.txt`, runs `alembic heads`
+  (migration check) and `pytest tests/` against PostgreSQL 16 + Redis 7 service containers.
+- **`frontend-ci`** — Node.js 20, `npm ci`, `npx tsc --noEmit`, and `npm run build` in `frontend/`.
+
+### Repository Hygiene
+- `.gitignore` excludes `.env`, `.env.*` (except `.env.example`), `*.db`, `*.sqlite3`, and `.idea/`.
+- No real `.env`, database, or IDE metadata files are tracked in Git.
+- A secret-free **`.env.example`** documents every required variable (`DATABASE_URL`, `REDIS_URL`,
+  `SECRET_KEY`/`JWT_SECRET`, `NEXT_PUBLIC_API_URL`, `CORS_ORIGINS`, plus PostgreSQL/Redis/payment vars).
+  Copy it to `.env` and fill in real secrets: `cp .env.example .env`.
+
+### Dependency Risk Acceptance & Deployment Checklist
+See **[`SECURITY.md`](./SECURITY.md)** for:
+- Active JWT hardening (60-min access tokens, refresh rotation, Redis JTI blocklist) and non-root runtime.
+- The tracked **Next.js 14 → 16** major-upgrade risk acceptance, edge/WAF header mitigations, and target window.
+- The pre-production checklist (rotate secrets, disable debug endpoints, verify Alembic backup/rollback
+  before `alembic upgrade head`, confirm CI is green).

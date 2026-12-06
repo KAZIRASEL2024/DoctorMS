@@ -2,31 +2,23 @@
 
 import React, { useMemo, useCallback } from "react";
 import {
-  Calendar,
   Clock,
   X,
-  ChevronRight,
   User,
-  ShieldCheck,
   AlertCircle,
   CheckCircle2,
   AlertTriangle,
   Stethoscope,
   MapPin,
-  CreditCard,
-  Banknote,
 } from "lucide-react";
 import {
   DoctorProfile,
   Patient,
   AvailableSlotsResponse,
-  TimeSlot,
   DoctorLeave,
   Appointment,
-  BookedSlotsResponse,
 } from "@/types";
-import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
-import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
+import { formatDoctorName } from "@/lib/utils";
 
 interface BookingDrawerProps {
   isOpen: boolean;
@@ -52,19 +44,12 @@ interface BookingDrawerProps {
   onChiefComplaintChange: (value: string) => void;
   internalNotes: string;
   onInternalNotesChange: (value: string) => void;
-  paymentMethod: string;
-  onPaymentMethodChange: (value: string) => void;
-  transactionRef: string;
-  onTransactionRefChange: (value: string) => void;
   isSubmitting: boolean;
   doctorLeaveOnDate: DoctorLeave | null;
   selectedDoctorActiveAppt: Appointment | null;
   errors: Record<string, string>;
   onError: (field: string, message: string | null) => void;
   onConfirm: () => void;
-  isSandboxOpen: boolean;
-  onSandboxClose: () => void;
-  onPaymentSuccess: (res: { payment_method: string; transaction_ref: string; paid_amount: number }) => void;
   slotsData: AvailableSlotsResponse | null;
   loadingSlots: boolean;
   bookedSlotsSet: Set<string>;
@@ -156,19 +141,12 @@ export function BookingDrawer({
   onChiefComplaintChange,
   internalNotes,
   onInternalNotesChange,
-  paymentMethod,
-  onPaymentMethodChange,
-  transactionRef,
-  onTransactionRefChange,
   isSubmitting,
   doctorLeaveOnDate,
   selectedDoctorActiveAppt,
   errors,
   onError,
   onConfirm,
-  isSandboxOpen,
-  onSandboxClose,
-  onPaymentSuccess,
   slotsData,
   loadingSlots,
   bookedSlotsSet,
@@ -177,15 +155,11 @@ export function BookingDrawer({
   if (!isOpen) return null;
 
   const formattedName = formatDoctorName(doctor.first_name, doctor.last_name);
-  const checkoutFee = Number(doctor.consultation_fee_bdt ?? doctor.consultation_fee ?? 0);
 
   const generatedSlots: string[] = useMemo(() => {
     const parsed = parseVisitingHoursToSlots(doctor.visiting_hours);
     return parsed.length >= 2 ? parsed : DEFAULT_FALLBACK_SLOTS;
   }, [doctor.visiting_hours]);
-
-  const isCashPayment = paymentMethod === "Cash" || paymentMethod === "Cash Counter";
-  const requiresSandbox = !isCashPayment;
 
   // Check if a slot time string (e.g. "09:00 AM") has already passed in Asia/Dhaka time
   const isSlotTimePassed = useCallback((slotStr: string): boolean => {
@@ -210,14 +184,7 @@ export function BookingDrawer({
   }, [appointmentDate, minDate]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm"
-        onClick={onClose}
-      />
-      {/* Drawer panel */}
-      <div className="absolute right-0 top-0 bottom-0 w-full max-w-md bg-white shadow-2xl border-l border-slate-200 flex flex-col animate-in slide-in-from-right-2 duration-300">
+    <div className="w-full bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col">
         {/* Drawer header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-100 bg-slate-50">
           <div className="flex items-center gap-3">
@@ -252,9 +219,6 @@ export function BookingDrawer({
                 </p>
                 <h4 className="font-semibold text-slate-900">{formattedName}</h4>
               </div>
-              <span className="text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded text-[11px]">
-                ৳{checkoutFee.toLocaleString()}
-              </span>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-500">
               <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -491,42 +455,6 @@ export function BookingDrawer({
             )}
           </div>
 
-          {/* Payment */}
-          <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700 block flex items-center gap-1">
-              <CreditCard className="w-3.5 h-3.5 text-slate-500" />
-              Payment Method <span className="text-rose-500">*</span>
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              {["bKash", "Nagad", "SSLCommerz Online", "Card / POS", "Cash"].map((method) => {
-                const active = paymentMethod === method;
-                return (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => onPaymentMethodChange(method)}
-                    className={`interactive-card px-2 py-2 rounded-lg border text-xs font-bold flex items-center justify-between transition ${
-                      active
-                        ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-emerald-300"
-                    }`}
-                  >
-                    <span className="truncate">{method}</span>
-                    {active && <CheckCircle2 className="w-3 h-3.5 shrink-0 ml-1" />}
-                  </button>
-                );
-              })}
-            </div>
-            {(!isCashPayment) && (
-              <div className="mt-2 p-2.5 rounded-lg bg-amber-50 border border-amber-200 flex items-start gap-2 text-[10px] text-amber-900">
-                <Banknote className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  Prepaid checkout locks your slot instantly. Cash holds the slot for 1 hour.
-                </span>
-              </div>
-            )}
-          </div>
-
           {errors.doctorId && (
             <p className="text-xs text-rose-600 flex items-center gap-1 font-medium">
               <AlertCircle className="w-3 h-3 shrink-0" />
@@ -557,12 +485,6 @@ export function BookingDrawer({
 
         {/* Drawer footer - sticky */}
         <div className="p-4 border-t border-slate-100 bg-white pr-16 pb-8">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-bold text-slate-700">Total</span>
-            <span className="text-sm font-black text-emerald-700 font-mono">
-              ৳{checkoutFee.toLocaleString()}
-            </span>
-          </div>
           <button
             type="button"
             onClick={onConfirm}
@@ -577,24 +499,11 @@ export function BookingDrawer({
             ) : (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                <span>
-                  {requiresSandbox ? "Proceed to Pay" : "Confirm Cash Booking"}
-                  ৳{checkoutFee.toLocaleString()}
-                </span>
+                <span>Confirm Appointment</span>
               </>
             )}
           </button>
-          <PaymentSandboxModal
-            isOpen={isSandboxOpen}
-            onClose={onSandboxClose}
-            amount={checkoutFee}
-            initialMethod={paymentMethod}
-            doctorName={formattedName}
-            appointmentSummary={`${appointmentDate} • ${selectedTimeSlot || "Select slot"}`}
-            onPaymentSuccess={onPaymentSuccess}
-          />
         </div>
-      </div>
     </div>
   );
 }

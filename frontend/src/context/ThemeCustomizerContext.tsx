@@ -6,7 +6,7 @@ export type StyleMode = "light" | "dark";
 export type SidebarType = "default" | "minimal" | "horizontal";
 export type LayoutStyle = "solid" | "glassmorphism";
 export type LayoutDirection = "ltr" | "rtl";
-export type BrandAccent = "clinical-blue" | "calm-teal" | "emerald-green" | "indigo-violet";
+export type BrandAccent = "default-navy" | "ocean-blue" | "medical-teal" | "emerald-green" | "royal-purple";
 
 export interface UiPreferences {
   styleMode: StyleMode;
@@ -20,29 +20,35 @@ export const BRAND_ACCENT_PALETTES: Record<
   BrandAccent,
   { label: string; primary: string; button: string; tint: string }
 > = {
-  "clinical-blue": {
-    label: "Clinical Blue",
-    primary: "#2563EB",
-    button: "#1D4ED8",
+  "default-navy": {
+    label: "Default Navy",
+    primary: "#0A3161",
+    button: "#072448",
+    tint: "#F7FAFF",
+  },
+  "ocean-blue": {
+    label: "Ocean Blue",
+    primary: "#1D4ED8",
+    button: "#1E40AF",
     tint: "#EFF6FF",
   },
-  "calm-teal": {
-    label: "Calm Teal",
+  "medical-teal": {
+    label: "Medical Teal",
     primary: "#0D9488",
     button: "#0F766E",
     tint: "#F0FDFA",
   },
   "emerald-green": {
     label: "Emerald Green",
-    primary: "#16A34A",
-    button: "#15803D",
-    tint: "#F0FDF4",
+    primary: "#059669",
+    button: "#047857",
+    tint: "#ECFDF5",
   },
-  "indigo-violet": {
-    label: "Indigo Violet",
-    primary: "#4F46E5",
-    button: "#4338CA",
-    tint: "#EEF2FF",
+  "royal-purple": {
+    label: "Royal Purple",
+    primary: "#6D28D9",
+    button: "#5B21B6",
+    tint: "#F5F3FF",
   },
 };
 
@@ -51,7 +57,7 @@ export const DEFAULT_UI_PREFS: UiPreferences = {
   sidebarType: "minimal",
   layoutStyle: "solid",
   direction: "ltr",
-  brandAccent: "emerald-green",
+  brandAccent: "default-navy",
 };
 
 const STORAGE_KEY = "mirhealth_ui_prefs";

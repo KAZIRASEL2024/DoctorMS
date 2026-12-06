@@ -1,4 +1,13 @@
-"""Automated async API integration tests for core DoctorMS clinical & billing workflows."""
+"""Automated async API integration tests for core DoctorMS clinical & billing workflows.
+
+These tests reflect the current post-visit billing architecture:
+  * Booking an appointment immediately yields a ``CONFIRMED`` appointment with a
+    daily serial (``token_number`` / ``serial_number``) and creates ZERO invoices/dues.
+  * Transitioning an appointment to ``COMPLETED`` auto-generates a single,
+    idempotent consultation invoice (Due).
+  * Unattended appointments (never checked-in) whose scheduled Asia/Dhaka time has
+    passed are auto-cancelled.
+"""
 import os
 import sys
 import uuid
@@ -36,6 +45,8 @@ from app.models.tenant import (  # noqa: E402
     SubscriptionStatus,
 )
 from app.models.user import ClinicRole, ClinicStaff, SystemRole, User  # noqa: E402
+
+DHAKA_TZ = timezone(timedelta(hours=6))
 
 
 # Remove PostgreSQL-only GIST ExcludeConstraint & deduplicate duplicate Index names for SQLite DDL
@@ -257,6 +268,10 @@ async def test_ctx(tmp_path):
                 "Authorization": f"Bearer {create_access_token(str(pat_b_user.id))}",
                 "X-Clinic-ID": str(clinic.id),
             },
+            "doctor_headers": {
+                "Authorization": f"Bearer {create_access_token(str(doc_user.id))}",
+                "X-Clinic-ID": str(clinic.id),
+            },
             "accountant_headers": {
                 "Authorization": f"Bearer {create_access_token(str(acc_user.id))}",
                 "X-Clinic-ID": str(clinic.id),
@@ -272,6 +287,20 @@ async def test_ctx(tmp_path):
     await engine.dispose()
 
 
+async def _book(client, headers, doctor_id, visit_date, slot, reason):
+    """Helper: POST a clean serial booking (no payment fields)."""
+    return await client.post(
+        "/api/v1/appointments",
+        headers=headers,
+        json={
+            "doctor_id": doctor_id,
+            "scheduled_date": visit_date,
+            "time_slot": slot,
+            "reason_for_visit": reason,
+        },
+    )
+
+
 @pytest.mark.asyncio
 async def test_health_db_connectivity(test_ctx):
     """(a) Verifies GET /health confirms active async DB connectivity."""
@@ -284,33 +313,34 @@ async def test_health_db_connectivity(test_ctx):
 
 
 @pytest.mark.asyncio
-async def test_single_active_appointment_and_booked_slot_locking(test_ctx):
-    """(b) Verifies booked-slot locking across patients & single-active-booking guard per doctor."""
+async def test_booking_confirms_serial_with_zero_invoice(test_ctx):
+    """(b) Booking yields CONFIRMED + daily serial, ZERO invoices/dues, and locks the slot."""
     client, ctx = test_ctx
+    session_factory = ctx["session_factory"]
     visit_date = (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
 
-    # 1. Patient A books 10:00 AM via Prepaid Digital Gateway (bKash)
-    res_a1 = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_a_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "10:00 AM",
-            "reason_for_visit": "Chest discomfort evaluation",
-            "payment_method": "bKash",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "BKASH-TXN-TEST01",
-        },
-    )
+    # 1. Patient A books 10:00 AM -> CONFIRMED with a serial number, no payment.
+    res_a1 = await _book(client, ctx["patient_a_headers"], ctx["doctor_id"], visit_date, "10:00 AM", "Chest discomfort evaluation")
     assert res_a1.status_code == 201, res_a1.text
     appt_a1 = res_a1.json()
-    assert appt_a1["status"] == "SCHEDULED"
-    assert appt_a1["payment_status"] == "Paid"
+    assert appt_a1["status"] == "CONFIRMED"
+    assert appt_a1["payment_status"] == "Unpaid"
+    assert appt_a1["paid_amount"] == 0.0
+    assert appt_a1["serial_number"] is not None
+    assert str(appt_a1["serial_code"]).startswith("Serial #")
     assert appt_a1["time_slot"] == "10:00 AM"
     assert appt_a1["scheduled_date"] == visit_date
 
-    # 2. Verify booked-slots endpoint locks 10:00 AM for that doctor & date
+    # 2. Booking must create ZERO invoices / dues.
+    async with session_factory() as db:
+        inv_count = (
+            await db.execute(
+                select(Invoice).where(Invoice.appointment_id == uuid.UUID(appt_a1["id"]))
+            )
+        ).scalars().all()
+        assert inv_count == []
+
+    # 3. Booked-slots endpoint locks 10:00 AM for that doctor & date.
     slots_res = await client.get(
         "/api/v1/appointments/booked-slots",
         headers=ctx["patient_b_headers"],
@@ -319,185 +349,127 @@ async def test_single_active_appointment_and_booked_slot_locking(test_ctx):
     assert slots_res.status_code == 200
     assert "10:00 AM" in slots_res.json()["booked_slots"]
 
-    # 3. Single Active Appointment Guard: Patient A cannot book a second slot with the same doctor
-    res_a2 = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_a_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "11:00 AM",
-            "reason_for_visit": "Duplicate consult attempt",
-            "payment_method": "bKash",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "BKASH-TXN-TEST02",
-        },
-    )
+    # 4. Single Active Appointment Guard: Patient A cannot book a second slot with same doctor.
+    res_a2 = await _book(client, ctx["patient_a_headers"], ctx["doctor_id"], visit_date, "11:00 AM", "Duplicate consult attempt")
     assert res_a2.status_code == 400
     assert "already have an active appointment" in res_a2.json()["detail"].lower()
 
-    # 4. Booked-Slot Locking: Patient B cannot book Patient A's occupied 10:00 AM slot
-    res_b_conflict = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_b_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "10:00 AM",
-            "reason_for_visit": "Slot collision check",
-            "payment_method": "Nagad",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "NAGAD-TXN-TEST01",
-        },
-    )
+    # 5. Booked-Slot Locking: Patient B cannot book Patient A's occupied 10:00 AM slot.
+    res_b_conflict = await _book(client, ctx["patient_b_headers"], ctx["doctor_id"], visit_date, "10:00 AM", "Slot collision check")
     assert res_b_conflict.status_code == 400
     assert "already booked" in res_b_conflict.json()["detail"].lower()
 
 
 @pytest.mark.asyncio
-async def test_cash_hold_confirmation_and_auto_expiry_slot_release(test_ctx):
-    """(c) Verifies 1-hour Cash Hold creation, Accounts confirmation, and >1h auto-expiry slot release."""
+async def test_completion_generates_single_idempotent_invoice(test_ctx):
+    """(c) Marking an appointment COMPLETED auto-generates one idempotent Due invoice."""
     client, ctx = test_ctx
     session_factory = ctx["session_factory"]
     visit_date = (datetime.now(timezone.utc) + timedelta(days=4)).strftime("%Y-%m-%d")
 
-    # 1. Patient A creates a 1-Hour Cash Counter Hold for 02:00 PM
-    hold_res = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_a_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "02:00 PM",
-            "reason_for_visit": "Cash counter booking hold",
-            "payment_method": "Cash",
-            "paid_amount": 0,
-        },
-    )
-    assert hold_res.status_code == 201, hold_res.text
-    hold_appt = hold_res.json()
-    assert hold_appt["status"] == "PENDING_PAYMENT"
-    assert hold_appt["payment_status"] == "Due"
-    assert hold_appt["payment_expires_at"] is not None
+    book_res = await _book(client, ctx["patient_a_headers"], ctx["doctor_id"], visit_date, "02:00 PM", "Post-visit billing check")
+    assert book_res.status_code == 201, book_res.text
+    appt = book_res.json()
+    appt_id = uuid.UUID(appt["id"])
+    assert appt["status"] == "CONFIRMED"
 
-    # Fetch linked Cash Due invoice
+    # No invoice exists before completion.
     async with session_factory() as db:
-        inv_res = await db.execute(
-            select(Invoice).where(Invoice.appointment_id == uuid.UUID(hold_appt["id"]))
-        )
-        cash_inv = inv_res.scalar_one()
-        assert cash_inv.payment_status == "Due"
-        assert float(cash_inv.due_amount_bdt) == ctx["doctor_fee"]
-        cash_inv_id = str(cash_inv.id)
+        pre = (
+            await db.execute(select(Invoice).where(Invoice.appointment_id == appt_id))
+        ).scalars().all()
+        assert pre == []
 
-    # 2. Accounts Desk confirms Cash receipt -> invoice Paid AND appointment promoted to SCHEDULED
-    confirm_res = await client.patch(
-        f"/api/v1/billing/invoices/{cash_inv_id}/confirm-payment",
-        headers=ctx["accountant_headers"],
-        json={
-            "payment_method": "Cash",
-            "amount_paid": ctx["doctor_fee"],
-            "amount_received": ctx["doctor_fee"],
-            "notes": "Confirmed Cash at Accounts Counter",
-        },
+    # 1. Complete the visit -> exactly one Due invoice is generated.
+    complete_res = await client.patch(
+        f"/api/v1/appointments/{appt_id}/status",
+        headers=ctx["doctor_headers"],
+        json={"status": "COMPLETED"},
     )
-    assert confirm_res.status_code == 200, confirm_res.text
-    confirmed_inv = confirm_res.json()
-    assert confirmed_inv["payment_status"] == "Paid"
-    assert confirmed_inv["due_amount_bdt"] == 0.0
-    assert confirmed_inv["appointment_status"] == "SCHEDULED"
+    assert complete_res.status_code == 200, complete_res.text
+    assert complete_res.json()["status"] == "COMPLETED"
 
-    # 3. Patient B books 03:00 PM as Cash Hold, then simulate >1 hour elapsed
-    hold_b_res = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_b_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "03:00 PM",
-            "reason_for_visit": "Expiry hold check",
-            "payment_method": "Cash",
-            "paid_amount": 0,
-        },
-    )
-    assert hold_b_res.status_code == 201, hold_b_res.text
-    hold_b_id = uuid.UUID(hold_b_res.json()["id"])
-
-    # Age created_at by 65 minutes so 1-hour expiry window lapses
     async with session_factory() as db:
-        appt_row = (
-            await db.execute(select(Appointment).where(Appointment.id == hold_b_id))
-        ).scalar_one()
-        appt_row.created_at = datetime.now(timezone.utc) - timedelta(minutes=65)
-        await db.commit()
+        invs = (
+            await db.execute(select(Invoice).where(Invoice.appointment_id == appt_id))
+        ).scalars().all()
+        assert len(invs) == 1
+        inv = invs[0]
+        assert inv.status == InvoiceStatus.ISSUED
+        assert inv.payment_status == "Due"
+        assert float(inv.due_amount_bdt) == ctx["doctor_fee"]
+        assert float(inv.paid_amount_bdt) == 0.0
 
-    # Checking booked-slots triggers expire_unpaid_cash_holds(db) and frees 03:00 PM
-    slots_after = await client.get(
-        "/api/v1/appointments/booked-slots",
-        headers=ctx["patient_b_headers"],
-        params={"doctor_id": ctx["doctor_id"], "date": visit_date},
+    # 2. Completing again must NOT duplicate the invoice (idempotent).
+    again_res = await client.patch(
+        f"/api/v1/appointments/{appt_id}/status",
+        headers=ctx["doctor_headers"],
+        json={"status": "COMPLETED"},
     )
-    assert slots_after.status_code == 200
-    booked_list = slots_after.json()["booked_slots"]
-    assert "02:00 PM" in booked_list  # Confirmed appointment remains locked
-    assert "03:00 PM" not in booked_list  # Expired unpaid hold released
-
-    # Verify DB state of expired appointment and voided invoice
+    assert again_res.status_code == 200, again_res.text
     async with session_factory() as db:
-        expired_appt = (
-            await db.execute(select(Appointment).where(Appointment.id == hold_b_id))
-        ).scalar_one()
-        expired_inv = (
-            await db.execute(select(Invoice).where(Invoice.appointment_id == hold_b_id))
-        ).scalar_one()
-        assert expired_appt.status == AppointmentStatus.CANCELLED
-        assert "expired" in (expired_appt.cancellation_reason or "").lower()
-        assert expired_inv.status == InvoiceStatus.VOID
-        assert expired_inv.payment_status == "Cancelled"
-        assert float(expired_inv.due_amount_bdt) == 0.0
-
-    # Patient B can now cleanly re-book the released 03:00 PM slot
-    rebook_res = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_b_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": visit_date,
-            "time_slot": "03:00 PM",
-            "reason_for_visit": "Rebook released slot",
-            "payment_method": "bKash",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "BKASH-REBOOK-01",
-        },
-    )
-    assert rebook_res.status_code == 201, rebook_res.text
-    assert rebook_res.json()["status"] == "SCHEDULED"
+        invs2 = (
+            await db.execute(select(Invoice).where(Invoice.appointment_id == appt_id))
+        ).scalars().all()
+        assert len(invs2) == 1
 
 
 @pytest.mark.asyncio
-async def test_five_hour_advance_cancellation_and_80_percent_refund(test_ctx):
-    """(d) Verifies 5-hour advance cutoff rejection (<5h) and 80%/20% refund calculation (>=5h)."""
+async def test_past_unattended_appointment_auto_cancelled(test_ctx):
+    """(d) Unattended appointments past their Asia/Dhaka slot time are auto-cancelled."""
     client, ctx = test_ctx
     session_factory = ctx["session_factory"]
-    dhaka_tz = timezone(timedelta(hours=6))
+    visit_date = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%d")
 
-    # 1. Appointment 2 hours from now (Asia/Dhaka) -> Patient cancellation MUST fail (< 5h)
-    soon_dhaka = (datetime.now(dhaka_tz) + timedelta(hours=2)).replace(second=0, microsecond=0)
-    soon_date = soon_dhaka.strftime("%Y-%m-%d")
-    soon_slot = soon_dhaka.strftime("%I:%M %p")
+    book_res = await _book(client, ctx["patient_b_headers"], ctx["doctor_id"], visit_date, "04:00 PM", "Auto-cancel check")
+    assert book_res.status_code == 201, book_res.text
+    appt_id = uuid.UUID(book_res.json()["id"])
+    assert book_res.json()["status"] == "CONFIRMED"
 
-    res_soon = await client.post(
+    # Age the appointment into the past (Asia/Dhaka) directly in the DB.
+    past_dhaka = datetime.now(DHAKA_TZ) - timedelta(hours=2)
+    past_utc = past_dhaka.astimezone(timezone.utc)
+    async with session_factory() as db:
+        row = (
+            await db.execute(select(Appointment).where(Appointment.id == appt_id))
+        ).scalar_one()
+        row.start_time = past_utc
+        row.end_time = past_utc + timedelta(minutes=30)
+        row.scheduled_date = past_dhaka.strftime("%Y-%m-%d")
+        row.time_slot = past_dhaka.strftime("%I:%M %p")
+        await db.commit()
+
+    # Listing appointments triggers the lazy auto-cancel sweep.
+    list_res = await client.get(
         "/api/v1/appointments",
         headers=ctx["patient_b_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": soon_date,
-            "time_slot": soon_slot,
-            "reason_for_visit": "Within 5h cutoff",
-            "payment_method": "SSLCommerz Online",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "SSLCZ-SOON-01",
-        },
+        params={"doctor_id": ctx["doctor_id"]},
+    )
+    assert list_res.status_code == 200, list_res.text
+
+    async with session_factory() as db:
+        cancelled = (
+            await db.execute(select(Appointment).where(Appointment.id == appt_id))
+        ).scalar_one()
+        assert cancelled.status == AppointmentStatus.CANCELLED
+        assert "passed" in (cancelled.cancellation_reason or "").lower()
+
+    # The released slot is now free for another patient to book.
+    rebook = await _book(client, ctx["patient_a_headers"], ctx["doctor_id"], visit_date, "04:00 PM", "Rebook released slot")
+    assert rebook.status_code == 201, rebook.text
+    assert rebook.json()["status"] == "CONFIRMED"
+
+
+@pytest.mark.asyncio
+async def test_five_hour_advance_cancellation_cutoff(test_ctx):
+    """(e) Cancellation inside the 5-hour Asia/Dhaka cutoff is rejected; outside it succeeds."""
+    client, ctx = test_ctx
+
+    # 1. Appointment 2 hours from now -> cancellation MUST fail (< 5h).
+    soon_dhaka = (datetime.now(DHAKA_TZ) + timedelta(hours=2)).replace(second=0, microsecond=0)
+    res_soon = await _book(
+        client, ctx["patient_b_headers"], ctx["doctor_id"],
+        soon_dhaka.strftime("%Y-%m-%d"), soon_dhaka.strftime("%I:%M %p"), "Within 5h cutoff",
     )
     assert res_soon.status_code == 201, res_soon.text
     soon_appt_id = res_soon.json()["id"]
@@ -510,23 +482,11 @@ async def test_five_hour_advance_cancellation_and_80_percent_refund(test_ctx):
     assert cancel_soon_res.status_code == 400
     assert "5 hours" in cancel_soon_res.json()["detail"].lower()
 
-    # 2. Appointment 10 hours from now (Asia/Dhaka) -> Eligible for 80% refund / 20% fee split
-    far_dhaka = (datetime.now(dhaka_tz) + timedelta(hours=10)).replace(second=0, microsecond=0)
-    far_date = far_dhaka.strftime("%Y-%m-%d")
-    far_slot = far_dhaka.strftime("%I:%M %p")
-
-    res_far = await client.post(
-        "/api/v1/appointments",
-        headers=ctx["patient_a_headers"],
-        json={
-            "doctor_id": ctx["doctor_id"],
-            "scheduled_date": far_date,
-            "time_slot": far_slot,
-            "reason_for_visit": "Advance cancel refund verification",
-            "payment_method": "Card / POS",
-            "paid_amount": ctx["doctor_fee"],
-            "transaction_ref": "CARD-FAR-01",
-        },
+    # 2. Appointment 10 hours from now -> cancellation succeeds (>= 5h).
+    far_dhaka = (datetime.now(DHAKA_TZ) + timedelta(hours=10)).replace(second=0, microsecond=0)
+    res_far = await _book(
+        client, ctx["patient_a_headers"], ctx["doctor_id"],
+        far_dhaka.strftime("%Y-%m-%d"), far_dhaka.strftime("%I:%M %p"), "Advance cancel verification",
     )
     assert res_far.status_code == 201, res_far.text
     far_appt_id = res_far.json()["id"]
@@ -538,29 +498,8 @@ async def test_five_hour_advance_cancellation_and_80_percent_refund(test_ctx):
     )
     assert cancel_far_res.status_code == 200, cancel_far_res.text
     cancel_body = cancel_far_res.json()
-
-    expected_paid = 1200.0
-    expected_refund = 960.0  # 80% of 1200
-    expected_fee = 240.0     # 20% retained
-
     assert cancel_body["status"] == "Cancelled"
-    assert cancel_body["paid_amount"] == expected_paid
-    assert cancel_body["refund_amount"] == expected_refund
-    assert cancel_body["cancellation_fee"] == expected_fee
-    assert len(cancel_body["refunded_invoices"]) == 1
-
-    # Verify DB invoice & appointment ledger reflect exact 80%/20% split
-    async with session_factory() as db:
-        cancelled_appt = (
-            await db.execute(select(Appointment).where(Appointment.id == uuid.UUID(far_appt_id)))
-        ).scalar_one()
-        refunded_inv = (
-            await db.execute(select(Invoice).where(Invoice.appointment_id == uuid.UUID(far_appt_id)))
-        ).scalar_one()
-        assert cancelled_appt.status == AppointmentStatus.CANCELLED
-        assert cancelled_appt.payment_status == "Refunded (80%)"
-        assert refunded_inv.status == InvoiceStatus.REFUNDED
-        assert refunded_inv.payment_status == "Refunded (80%)"
-        assert float(refunded_inv.refund_amount_bdt) == expected_refund
-        assert float(refunded_inv.retained_fee_bdt) == expected_fee
-        assert float(refunded_inv.due_amount_bdt) == 0.0
+    # No payment was collected at booking, so there is nothing to refund.
+    assert cancel_body["paid_amount"] == 0.0
+    assert cancel_body["refund_amount"] == 0.0
+    assert cancel_body["refunded_invoices"] == []

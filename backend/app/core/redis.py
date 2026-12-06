@@ -49,7 +49,8 @@ async def redis_get(key: str) -> Optional[str]:
         return None
     try:
         return await client.get(key)
-    except RedisError:
+    except (RedisError, RuntimeError):
+        # RuntimeError covers a client bound to a closed event loop (e.g. tests / reconnects).
         return None
 
 
@@ -60,7 +61,7 @@ async def redis_set(key: str, value: str, ttl: int) -> bool:
     try:
         await client.set(key, value, ex=ttl)
         return True
-    except RedisError:
+    except (RedisError, RuntimeError):
         return False
 
 
@@ -70,7 +71,7 @@ async def redis_delete(key: str) -> int:
         return 0
     try:
         return await client.delete(key)
-    except RedisError:
+    except (RedisError, RuntimeError):
         return 0
 
 
@@ -88,7 +89,7 @@ async def redis_delete_pattern(pattern: str) -> int:
             if cursor == 0:
                 break
         return deleted
-    except RedisError:
+    except (RedisError, RuntimeError):
         return 0
 
 

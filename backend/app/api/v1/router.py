@@ -5,13 +5,14 @@ from app.api.v1.clinics import router as clinics_router
 from app.api.v1.patients import router as patients_router, get_patient_full_profile
 from app.api.v1.doctors import router as doctors_router, admin_leaves_router, get_doctor_full_profile
 from app.api.v1.appointments import router as appointments_router, doctor_referral_router
-from app.api.v1.queue import router as queue_router
+from app.api.v1.queue import router as queue_router, get_public_doctor_queue_full
 from app.api.v1.emr import router as emr_router
 from app.api.v1.prescriptions import router as prescriptions_router
 from app.api.v1.billing import router as billing_router, invoices_router, reception_router, accounts_router
 from app.api.v1.analytics import router as analytics_router, admin_analytics_router
 from app.api.v1.settings import router as settings_router, get_public_website_settings, update_website_settings
 from app.schemas.settings import WebsiteSettingsResponse
+from app.schemas.appointment import PublicDoctorQueueResponse
 from app.api.v1.units import router as units_router
 from app.api.v1.users import (
     router as admin_users_router,
@@ -54,6 +55,7 @@ api_v1_router.include_router(admin_analytics_router)
 api_v1_router.include_router(settings_router)
 api_v1_router.add_api_route("/cms", get_public_website_settings, methods=["GET"], response_model=WebsiteSettingsResponse, tags=["Website Settings & CMS"])
 api_v1_router.add_api_route("/cms", update_website_settings, methods=["PUT"], response_model=WebsiteSettingsResponse, tags=["Website Settings & CMS"])
+api_v1_router.add_api_route("/public/queue", get_public_doctor_queue_full, methods=["GET"], response_model=PublicDoctorQueueResponse, tags=["Public Queue"])
 api_v1_router.include_router(units_router)
 api_v1_router.include_router(admin_leaves_router)
 api_v1_router.include_router(admin_users_router)

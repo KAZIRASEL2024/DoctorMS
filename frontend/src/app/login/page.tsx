@@ -48,7 +48,8 @@ function LoginFormContent() {
   const [logoError, setLogoError] = useState(false);
 
   const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
-  const redirectUrl = searchParams.get("redirect");
+  const rawRedirect = searchParams.get("redirect") || searchParams.get("next");
+  const redirectUrl = rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && rawRedirect !== "/login" ? rawRedirect : null;
   const [activeTab, setActiveTab] = useState<"login" | "register">(initialTab);
 
   // Login form state

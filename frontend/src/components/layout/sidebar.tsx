@@ -106,6 +106,7 @@ export const Sidebar: React.FC = () => {
   } else if (currentRole === "DOCTOR") {
     navItems = [
       { label: "Clinical Queue", href: "/dashboard/doctor", icon: Stethoscope },
+      { label: "Live Queue TV", href: "/dashboard/doctor/queue", icon: Tv },
       { label: "Hospital Units (Bed/Cabin/ICU/CCU)", href: "/dashboard/units", icon: Bed },
       { label: "My Schedule", href: "/dashboard/doctor/schedule", icon: Calendar },
       { label: "Patients EMR", href: "/dashboard/patients", icon: Users },
@@ -115,6 +116,7 @@ export const Sidebar: React.FC = () => {
   } else if (currentRole === "PATIENT") {
     navItems = [
       { label: "Patient Portal", href: "/patient/dashboard", icon: Activity },
+      { label: "Live Queue TV", href: "/dashboard/patient/queue", icon: Tv },
       { label: "Book Appointment", href: "/dashboard/appointments/book", icon: Calendar },
       { label: "Book Lab Tests", href: "/patient/lab-tests", icon: FlaskConical },
       { label: "Home Care Nurses", href: "/patient/nurses", icon: Users },

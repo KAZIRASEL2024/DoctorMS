@@ -370,6 +370,84 @@ export interface LiveQueueItem {
   check_in_time: string;
 }
 
+export interface PublicDoctorSummary {
+  id: string;
+  user_id: string;
+  name: string;
+  specialty: string;
+  chamber_room?: string | null;
+  visiting_hours?: string | null;
+  consultation_fee?: number | null;
+}
+
+export interface PublicQueueToken {
+  token_id: string;
+  token_code: string;
+  token_number: number;
+  appointment_id: string;
+  patient_display_name: string;
+  time_slot?: string | null;
+  status: 'IN_CONSULTATION' | 'NEXT' | 'WAITING' | 'COMPLETED';
+  wait_time_minutes: number;
+}
+
+export interface PublicDoctorQueueResponse {
+  doctors: PublicDoctorSummary[];
+  selected_doctor: PublicDoctorSummary | null;
+  now_serving_token: string | null;
+  total_queued: number;
+  queue_date: string;
+  queue: PublicQueueToken[];
+}
+
+export interface DoctorQueueToken {
+  token_id: string;
+  token_code: string;
+  token_number: number;
+  appointment_id: string;
+  patient_display_name: string;
+  patient_mrn?: string | null;
+  patient_phone?: string | null;
+  time_slot?: string | null;
+  status: string;
+  wait_time_minutes: number;
+  check_in_time?: string | null;
+}
+
+export interface DoctorQueueResponse {
+  doctor_id: string;
+  doctor_name: string;
+  chamber_room?: string | null;
+  queue_date: string;
+  now_serving_token: string | null;
+  total_queued: number;
+  queue: DoctorQueueToken[];
+}
+
+export interface PatientQueueAppointment {
+  appointment_id: string;
+  appointment_number: string;
+  doctor_id: string;
+  doctor_name: string;
+  doctor_specialty?: string | null;
+  chamber_room?: string | null;
+  queue_date: string;
+  time_slot?: string | null;
+  status: string;
+  my_token_number?: number | null;
+  token_code?: string | null;
+  now_serving_token?: string | null;
+  patients_ahead: number;
+  estimated_wait_minutes: number;
+  queue: DoctorQueueToken[];
+}
+
+export interface PatientQueueResponse {
+  patient_id: string;
+  patient_name: string;
+  appointments: PatientQueueAppointment[];
+}
+
 export interface HospitalUnit {
   id: string;
   clinic_id: string;

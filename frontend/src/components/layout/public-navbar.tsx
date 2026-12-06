@@ -113,9 +113,9 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
   const tagline = settings?.tagline;
 
   const navItemClass = (active: boolean) =>
-    `px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${
+    `px-3 py-2 rounded-lg cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${
       active ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""
-    }`;
+    } text-[15px] font-semibold text-slate-800`;
 
   return (
     <>
@@ -124,7 +124,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
           {/* Left: Brand + optional Back button */}
           <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             {showBack && <BackButton fallbackHref="/" label="Home" />}
-            <Link href="/" className="flex items-center gap-3 group shrink-0">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                window.location.href = "/";
+              }}
+              className="flex items-center gap-3 group shrink-0"
+            >
               {settings?.logo_url && !logoError ? (
                 <img
                   src={resolveImageUrl(settings.logo_url)}
@@ -138,20 +145,20 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                 </div>
               )}
               <div className="shrink-0">
-                <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight whitespace-nowrap block">
+                <span className="text-xl font-bold text-brand-primary leading-tight whitespace-nowrap block">
                   {hospitalName || "Mir Health"}
                 </span>
-                <span className="text-[11px] leading-tight text-slate-500 dark:text-slate-400 whitespace-nowrap block">
+                <span className="text-xs font-medium text-slate-600 leading-tight whitespace-nowrap block">
                   {tagline || "Smart EMR & Patient Management"}
                 </span>
               </div>
-            </Link>
+            </a>
           </div>
 
           {/* Desktop Nav Links */}
-          <nav className="hidden lg:flex items-center gap-1 lg:gap-2 text-sm font-medium text-slate-600 whitespace-nowrap">
+          <nav className="hidden lg:flex items-center gap-6 text-slate-600 whitespace-nowrap">
             <Link href="/" className={navItemClass(pathname === "/")}>
-              <span className="flex items-center gap-1.5"><Home className="w-4 h-4" /> Home</span>
+              <span className="flex items-center gap-2"><Home className="w-5 h-5" /> Home</span>
             </Link>
             {/* About Us with hover dropdown */}
             <div
@@ -162,14 +169,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               <button
                 type="button"
                 onClick={() => setAboutOpen((o) => !o)}
-                className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${
+                className={`px-3 py-2 rounded-lg cursor-pointer transition-all duration-150 flex items-center gap-2 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] text-[15px] font-semibold text-slate-800 ${
                   pathname.startsWith("/about") ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""
                 }`}
                 aria-haspopup="true"
                 aria-expanded={aboutOpen}
               >
-                <span className="flex items-center gap-1.5"><Info className="w-4 h-4" /> About Us</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${aboutOpen ? "rotate-180" : ""}`} />
+                <span className="flex items-center gap-2"><Info className="w-5 h-5" /> About Us</span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${aboutOpen ? "rotate-180" : ""}`} />
               </button>
 
               <div
@@ -200,7 +207,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               </div>
             </div>
             <Link href="/specialties" className={navItemClass(pathname === "/specialties")}>
-              <span className="flex items-center gap-1.5"><Stethoscope className="w-4 h-4" /> Doctors</span>
+              <span className="flex items-center gap-2"><Stethoscope className="w-5 h-5" /> Doctors</span>
             </Link>
 
             {/* Departments with 4-column hover mega-menu */}
@@ -212,14 +219,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               <button
                 type="button"
                 onClick={() => setDeptOpen((o) => !o)}
-                className={`px-2.5 py-1.5 rounded-lg cursor-pointer transition-all duration-150 flex items-center gap-1 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${
+                className={`px-3 py-2 rounded-lg cursor-pointer transition-all duration-150 flex items-center gap-2 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] text-[15px] font-semibold text-slate-800 ${
                   pathname.startsWith("/departments") ? "text-[var(--brand-primary)] bg-[var(--brand-soft-tint)] font-bold" : ""
                 }`}
                 aria-haspopup="true"
                 aria-expanded={deptOpen}
               >
-                <span className="flex items-center gap-1.5"><LayoutGrid className="w-4 h-4" /> Departments</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${deptOpen ? "rotate-180" : ""}`} />
+                <span className="flex items-center gap-2"><LayoutGrid className="w-5 h-5" /> Departments</span>
+                <ChevronDown className={`w-4 h-4 transition-transform ${deptOpen ? "rotate-180" : ""}`} />
               </button>
 
               {/* Hover bridge + mega-menu */}
@@ -274,20 +281,20 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
             </div>
 
             <Link href="/lab-facilities" className={navItemClass(pathname === "/lab-facilities")}>
-              <span className="flex items-center gap-1.5"><FlaskConical className="w-4 h-4" /> Lab Facilities</span>
+              <span className="flex items-center gap-2"><FlaskConical className="w-5 h-5" /> Lab Facilities</span>
             </Link>
             <Link href="/nurses" className={navItemClass(pathname === "/nurses")}>
-              <span className="flex items-center gap-1.5"><Users className="w-4 h-4" /> Nurse</span>
+              <span className="flex items-center gap-2"><Users className="w-5 h-5" /> Nurse</span>
             </Link>
           </nav>
 
           {/* Right: Deep-Navy Contact Button + Mobile Menu Trigger */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/contact"
-              className="hidden lg:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0A3161] hover:bg-[#0d3e7a] text-white font-semibold text-sm shadow-sm transition whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-brand-primary-hover text-white font-semibold text-[15px] shadow-sm transition whitespace-nowrap shrink-0"
             >
-              <Activity className="w-4 h-4" />
+              <Activity className="w-5 h-5" />
               <span>Contact</span>
             </Link>
             <button
@@ -342,14 +349,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               </div>
 
               <nav className="mt-5 space-y-1.5">
-                <Link href="/" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <Home className="w-4 h-4 text-emerald-600 shrink-0" /> <span>Home</span>
+                <Link href="/" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <Home className="w-5 h-5 text-emerald-600 shrink-0" /> <span>Home</span>
                 </Link>
-                <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <Info className="w-4 h-4 text-emerald-600 shrink-0" /> <span>About Us</span>
+                <Link href="/about" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <Info className="w-5 h-5 text-emerald-600 shrink-0" /> <span>About Us</span>
                 </Link>
-                <Link href="/specialties" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <Stethoscope className="w-4 h-4 text-emerald-600 shrink-0" /> <span>Doctors</span>
+                <Link href="/specialties" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <Stethoscope className="w-5 h-5 text-emerald-600 shrink-0" /> <span>Doctors</span>
                 </Link>
 
                 {/* Mobile departments accordion */}
@@ -357,10 +364,10 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                   <button
                     type="button"
                     onClick={() => setDeptOpen((o) => !o)}
-                    className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]"
+                    className="w-full flex items-center justify-between px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]"
                   >
-                    <span className="flex items-center gap-3"><LayoutGrid className="w-4 h-4 text-emerald-600 shrink-0" /> Departments</span>
-                    <ChevronDown className={`w-4 h-4 transition-transform ${deptOpen ? "rotate-180" : ""}`} />
+                    <span className="flex items-center gap-3"><LayoutGrid className="w-5 h-5 text-emerald-600 shrink-0" /> Departments</span>
+                    <ChevronDown className={`w-5 h-5 transition-transform ${deptOpen ? "rotate-180" : ""}`} />
                   </button>
                   {deptOpen && (
                     <div className="mt-1 ml-3 pl-3 border-l border-slate-200 space-y-0.5 max-h-64 overflow-y-auto">
@@ -381,14 +388,14 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                   )}
                 </div>
 
-                <Link href="/lab-facilities" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <FlaskConical className="w-4 h-4 text-emerald-600 shrink-0" /> <span>Lab Facilities</span>
+                <Link href="/lab-facilities" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <FlaskConical className="w-5 h-5 text-emerald-600 shrink-0" /> <span>Lab Facilities</span>
                 </Link>
-                <Link href="/nurses" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <Users className="w-4 h-4 text-emerald-600 shrink-0" /> <span>Nurse</span>
+                <Link href="/nurses" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <Users className="w-5 h-5 text-emerald-600 shrink-0" /> <span>Nurse</span>
                 </Link>
-                <Link href="/contact" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-sm font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
-                  <Activity className="w-4 h-4 text-emerald-600 shrink-0" /> <span>Contact</span>
+                <Link href="/contact" onClick={() => setMobileMenuOpen(false)} className="flex items-center gap-3 px-3.5 py-3 rounded-xl text-base font-semibold text-slate-700 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] transition min-h-[44px]">
+                  <Activity className="w-5 h-5 text-emerald-600 shrink-0" /> <span>Contact</span>
                 </Link>
               </nav>
             </div>

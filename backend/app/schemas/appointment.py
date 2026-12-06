@@ -216,3 +216,86 @@ class LiveQueueItem(BaseModel):
     status: QueueStatus
     wait_time_minutes: int
     check_in_time: datetime
+
+
+class PublicDoctorSummary(BaseModel):
+    id: uuid.UUID
+    user_id: uuid.UUID
+    name: str
+    specialty: str
+    chamber_room: Optional[str] = None
+    visiting_hours: Optional[str] = None
+    consultation_fee: Optional[float] = None
+
+
+class PublicQueueToken(BaseModel):
+    token_id: uuid.UUID
+    token_code: str
+    token_number: int
+    appointment_id: uuid.UUID
+    patient_display_name: str
+    time_slot: Optional[str] = None
+    status: str  # IN_CONSULTATION | NEXT | WAITING | COMPLETED
+    wait_time_minutes: int = 0
+
+
+class PublicDoctorQueueResponse(BaseModel):
+    doctors: List[PublicDoctorSummary]
+    selected_doctor: Optional[PublicDoctorSummary] = None
+    now_serving_token: Optional[str] = None
+    total_queued: int = 0
+    queue_date: str
+    queue: List[PublicQueueToken] = []
+
+
+class CallNextRequest(BaseModel):
+    doctor_id: uuid.UUID
+    queue_date: Optional[date] = None
+
+
+class DoctorQueueToken(BaseModel):
+    token_id: uuid.UUID
+    token_code: str
+    token_number: int
+    appointment_id: uuid.UUID
+    patient_display_name: str
+    patient_mrn: Optional[str] = None
+    patient_phone: Optional[str] = None
+    time_slot: Optional[str] = None
+    status: str
+    wait_time_minutes: int = 0
+    check_in_time: Optional[datetime] = None
+
+
+class DoctorQueueResponse(BaseModel):
+    doctor_id: uuid.UUID
+    doctor_name: str
+    chamber_room: Optional[str] = None
+    queue_date: str
+    now_serving_token: Optional[str] = None
+    total_queued: int = 0
+    queue: List[DoctorQueueToken] = []
+
+
+class PatientQueueAppointment(BaseModel):
+    appointment_id: uuid.UUID
+    appointment_number: str
+    doctor_id: uuid.UUID
+    doctor_name: str
+    doctor_specialty: Optional[str] = None
+    chamber_room: Optional[str] = None
+    queue_date: str
+    time_slot: Optional[str] = None
+    status: str
+    my_token_number: Optional[int] = None
+    token_code: Optional[str] = None
+    now_serving_token: Optional[str] = None
+    patients_ahead: int = 0
+    estimated_wait_minutes: int = 0
+    queue: List[DoctorQueueToken] = []
+
+
+class PatientQueueResponse(BaseModel):
+    patient_id: uuid.UUID
+    patient_name: str
+    appointments: List[PatientQueueAppointment] = []

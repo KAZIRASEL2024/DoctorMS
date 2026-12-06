@@ -39,6 +39,8 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
   const { user } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [doctorPage, setDoctorPage] = useState<number>(1);
+  const DOCTORS_PER_PAGE = 9;
 
   // Sync from ?q= query parameter on mount (e.g. /specialties?q=...)
   useEffect(() => {
@@ -59,7 +61,13 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
     if (externalCategory !== undefined) {
       setSelectedCategory(externalCategory);
     }
+    setDoctorPage(1);
   }, [externalSyncKey, externalSearchQuery, externalCategory]);
+
+  // Reset page when filters change
+  useEffect(() => {
+    setDoctorPage(1);
+  }, [searchQuery, selectedCategory]);
 
   // Fetch doctors publicly without requiring auth
   const { data: rawDoctors = [], isLoading, error } = useQuery<DoctorProfile[]>({
@@ -109,6 +117,68 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
       return true;
     });
   }, [rawDoctors, selectedCategory, searchQuery]);
+
+  // Pagination
+  const totalPages = Math.ceil(filteredDoctors.length / DOCTORS_PER_PAGE);
+  const currentDoctors = useMemo(() => {
+    const start = (doctorPage - 1) * DOCTORS_PER_PAGE;
+    return filteredDoctors.slice(start, start + DOCTORS_PER_PAGE);
+  }, [filteredDoctors, doctorPage]);
+
+  const scrollToSection = () => {
+    const el = document.getElementById("specialties");
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const handlePageChange = (page: number) => {
+    if (page >= 1 && page <= totalPages) {
+      setDoctorPage(page);
+      scrollToSection();
+    }
+  };
+
+  const renderPageNumbers = () => {
+    const pages: (number | "ellipsis")[] = [];
+    const maxVisible = 5;
+    
+    if (totalPages <= maxVisible) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      pages.push(1);
+      if (doctorPage > 3) pages.push("ellipsis");
+      
+      const start = Math.max(2, doctorPage - 1);
+      const end = Math.min(totalPages - 1, doctorPage + 1);
+      
+      for (let i = start; i <= end; i++) pages.push(i);
+      
+      if (doctorPage < totalPages - 2) pages.push("ellipsis");
+      pages.push(totalPages);
+    }
+    
+    return pages.map((item, idx) => {
+      if (item === "ellipsis") {
+        return <span key={`ellipsis-${idx}`} className="px-3 text-slate-400">...</span>;
+      }
+      const isActive = item === doctorPage;
+      return (
+        <button
+          key={item}
+          type="button"
+          onClick={() => handlePageChange(item)}
+          className={`w-10 h-10 rounded-xl font-semibold text-sm transition-all ${
+            isActive
+              ? "bg-brand-primary text-white shadow-sm"
+              : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-brand-primary hover:text-brand-primary"
+          }`}
+        >
+          {item}
+        </button>
+      );
+    });
+  };
 
   // Handle Book Appointment Click
   const handleBookClick = (docId: string) => {
@@ -203,149 +273,192 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
-          {filteredDoctors.map((doc) => {
-            const displayName = formatDoctorName(doc.first_name, doc.last_name);
-            const specialtyName = doc.specialty || doc.category || doc.specialization || "General Medicine";
-            const degrees = doc.degrees || doc.qualifications || "MBBS, MD";
-            const chamber = doc.chamber_location || "Room 101, Main Building";
-            const visitingDays = doc.visiting_days || "Sat - Thu";
-            const visitingHours = doc.visiting_hours || "5:00 PM - 9:00 PM";
-            const consultFee = doc.consultation_fee || 1000;
-            const followFee = doc.follow_up_fee || 500;
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-7xl mx-auto">
+            {currentDoctors.map((doc) => {
+              const displayName = formatDoctorName(doc.first_name, doc.last_name);
+              const specialtyName = doc.specialty || doc.category || doc.specialization || "General Medicine";
+              const degrees = doc.degrees || doc.qualifications || "MBBS, MD";
+              const chamber = doc.chamber_location || "Room 101, Main Building";
+              const visitingDays = doc.visiting_days || "Sat - Thu";
+              const visitingHours = doc.visiting_hours || "5:00 PM - 9:00 PM";
+              const consultFee = doc.consultation_fee || 1000;
+              const followFee = doc.follow_up_fee || 500;
 
-            const todayStr = new Date().toISOString().split("T")[0];
-            const activeLeave = doc.confirmed_leaves?.find(
-              (l) => l.start_date <= todayStr && l.end_date >= todayStr
-            );
-            const upcomingLeave = !activeLeave ? doc.confirmed_leaves?.find(
-              (l) => l.start_date > todayStr
-            ) : null;
+              const todayStr = new Date().toISOString().split("T")[0];
+              const activeLeave = doc.confirmed_leaves?.find(
+                (l) => l.start_date <= todayStr && l.end_date >= todayStr
+              );
+              const upcomingLeave = !activeLeave ? doc.confirmed_leaves?.find(
+                (l) => l.start_date > todayStr
+              ) : null;
 
-            return (
-              <div
-                key={doc.id}
-                className="interactive-card bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between group relative overflow-hidden"
-              >
-                {/* Top Card Header */}
-                <div className="space-y-4">
-                  <div className="flex items-start gap-4">
-                    {/* Doctor Avatar */}
-                    {doc.avatar_url ? (
-                      <img
-                        src={resolveImageUrl(doc.avatar_url)}
-                        alt={displayName}
-                        onError={(e) => {
-                          (e.currentTarget as HTMLElement).style.display = "none";
-                          const fallback = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".avatar-fallback");
-                          if (fallback) (fallback as HTMLElement).style.display = "flex";
-                        }}
-                        className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm flex-shrink-0"
-                      />
-                    ) : null}
-                    <div
-                      className={`w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-emerald-600/20 flex-shrink-0 avatar-fallback ${doc.avatar_url ? "hidden" : "flex"}`}
-                    >
-                      {doc.first_name ? doc.first_name.charAt(0) : "D"}
-                    </div>
-
-                    {/* Name & Badge */}
-                    <div className="flex-1 min-w-0">
-                      <div className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100 mb-1">
-                        {specialtyName}
+              return (
+                <div
+                  key={doc.id}
+                  className="interactive-card bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between group relative overflow-hidden"
+                >
+                  {/* Top Card Header */}
+                  <div className="space-y-4">
+                    <div className="flex items-start gap-4">
+                      {/* Doctor Avatar */}
+                      {doc.avatar_url ? (
+                        <img
+                          src={resolveImageUrl(doc.avatar_url)}
+                          alt={displayName}
+                          onError={(e) => {
+                            (e.currentTarget as HTMLElement).style.display = "none";
+                            const fallback = (e.currentTarget.parentElement as HTMLElement)?.querySelector(".avatar-fallback");
+                            if (fallback) (fallback as HTMLElement).style.display = "flex";
+                          }}
+                          className="w-16 h-16 rounded-2xl object-cover border-2 border-slate-100 shadow-sm flex-shrink-0"
+                        />
+                      ) : null}
+                      <div
+                        className={`w-16 h-16 rounded-2xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl shadow-md shadow-emerald-600/20 flex-shrink-0 avatar-fallback ${doc.avatar_url ? "hidden" : "flex"}`}
+                      >
+                        {doc.first_name ? doc.first_name.charAt(0) : "D"}
                       </div>
-                      <h3 className="font-extrabold text-slate-900 text-lg leading-tight group-hover:text-emerald-600 transition truncate">
-                        {displayName}
-                      </h3>
-                      <p className="text-xs text-slate-500 font-medium leading-relaxed mt-0.5 line-clamp-2">
-                        {degrees}
-                      </p>
-                    </div>
-                  </div>
 
-                  {/* Real-time Live Clinical Duty & OT Status Badge */}
-                  <div className="pt-1">
-                    {activeLeave ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">
-                        <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
-                        <span>On Confirmed Leave ({activeLeave.start_date} → {activeLeave.end_date})</span>
-                      </span>
-                    ) : doc.current_status === "In OT" ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                        <span className="w-2 h-2 rounded-full bg-amber-600 animate-ping shrink-0" />
-                        <span>In OT • {doc.available_from_time || "Available soon"}</span>
-                      </span>
-                    ) : doc.current_status === "On Visit" ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping shrink-0" />
-                        <span>On Ward Visit • {doc.available_from_time || "Available soon"}</span>
-                      </span>
-                    ) : doc.current_status === "Off Duty" ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-700 border border-slate-300">
-                        <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
-                        <span>Off Duty Today</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                        <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
-                        <span>Available Today</span>
-                      </span>
-                    )}
-
-                    {upcomingLeave && (
-                      <div className="text-[10px] text-amber-700 mt-1 font-medium">
-                        Upcoming leave: {upcomingLeave.start_date} to {upcomingLeave.end_date}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Chamber Room Location Box */}
-                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
-                    <div className="flex items-start gap-2.5 text-xs text-slate-700">
-                      <MapPin className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold block text-slate-900 leading-tight">Chamber Room</span>
-                        <span className="text-[11px] text-slate-600">{chamber}</span>
+                      {/* Name & Badge */}
+                      <div className="flex-1 min-w-0">
+                        <div className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-100 mb-1">
+                          {specialtyName}
+                        </div>
+                        <h3 className="font-extrabold text-slate-900 text-lg leading-tight group-hover:text-emerald-600 transition truncate">
+                          {displayName}
+                        </h3>
+                        <p className="text-xs text-slate-500 font-medium leading-relaxed mt-0.5 line-clamp-2">
+                          {degrees}
+                        </p>
                       </div>
                     </div>
 
-                    <div className="flex items-start gap-2.5 text-xs text-slate-700 pt-1.5 border-t border-slate-200/60">
-                      <Clock className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold block text-slate-900 leading-tight">Visiting Schedule</span>
-                        <span className="text-[11px] text-slate-600">
-                          {visitingDays} • {visitingHours}
+                    {/* Real-time Live Clinical Duty & OT Status Badge */}
+                    <div className="pt-1">
+                      {activeLeave ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">
+                          <span className="w-2 h-2 rounded-full bg-rose-600 shrink-0" />
+                          <span>On Confirmed Leave ({activeLeave.start_date} → {activeLeave.end_date})</span>
                         </span>
+                      ) : doc.current_status === "In OT" ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                          <span className="w-2 h-2 rounded-full bg-amber-600 animate-ping shrink-0" />
+                          <span>In OT • {doc.available_from_time || "Available soon"}</span>
+                        </span>
+                      ) : doc.current_status === "On Visit" ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping shrink-0" />
+                          <span>On Ward Visit • {doc.available_from_time || "Available soon"}</span>
+                        </span>
+                      ) : doc.current_status === "Off Duty" ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-700 border border-slate-300">
+                          <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
+                          <span>Off Duty Today</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600 shrink-0" />
+                          <span>Available Today</span>
+                        </span>
+                      )}
+
+                      {upcomingLeave && (
+                        <div className="text-[10px] text-amber-700 mt-1 font-medium">
+                          Upcoming leave: {upcomingLeave.start_date} to {upcomingLeave.end_date}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Chamber Room Location Box */}
+                    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
+                      <div className="flex items-start gap-2.5 text-xs text-slate-700">
+                        <MapPin className="w-4 h-4 text-rose-500 flex-shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold block text-slate-900 leading-tight">Chamber Room</span>
+                          <span className="text-[11px] text-slate-600">{chamber}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5 text-xs text-slate-700 pt-1.5 border-t border-slate-200/60">
+                        <Clock className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold block text-slate-900 leading-tight">Visiting Schedule</span>
+                          <span className="text-[11px] text-slate-600">
+                            {visitingDays} • {visitingHours}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Bottom Pricing & Action */}
-                <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
-                      Consultation Fee
-                    </span>
-                    <div className="text-xl font-extrabold text-slate-900 leading-tight tabular-nums">
-                      ৳ {consultFee.toLocaleString()}
+                  {/* Bottom Pricing & Action */}
+                  <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block">
+                        Consultation Fee
+                      </span>
+                      <div className="text-xl font-extrabold text-slate-900 leading-tight tabular-nums">
+                        ৳ {consultFee.toLocaleString()}
+                      </div>
+                      <span className="text-[10px] text-slate-500 tabular-nums">Follow-up: ৳ {followFee.toLocaleString()}</span>
                     </div>
-                    <span className="text-[10px] text-slate-500 tabular-nums">Follow-up: ৳ {followFee.toLocaleString()}</span>
-                  </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleBookClick(doc.id)}
-                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition group-hover:scale-105"
-                  >
-                    <span>Book Appointment</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleBookClick(doc.id)}
+                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 flex items-center gap-1.5 transition group-hover:scale-105"
+                    >
+                      <span>Book Appointment</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+
+          {/* Pagination Controls */}
+          {totalPages > 1 && (
+            <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 px-2">
+              <div className="text-sm font-medium text-slate-600">
+                Showing {(doctorPage - 1) * DOCTORS_PER_PAGE + 1}–{Math.min(doctorPage * DOCTORS_PER_PAGE, filteredDoctors.length)} of {filteredDoctors.length} specialists
               </div>
-            );
-          })}
-        </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(doctorPage - 1)}
+                  disabled={doctorPage === 1}
+                  className="px-4 py-2 rounded-xl text-sm font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-brand-primary hover:text-brand-primary transition disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:border-slate-200 disabled:hover:text-slate-700"
+                >
+                  ← Prev
+                </button>
+                <div className="flex items-center gap-1">
+                  {renderPageNumbers()}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(doctorPage + 1)}
+                  disabled={doctorPage === totalPages}
+                  className="px-4 py-2 rounded-xl text-sm font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-brand-primary hover:text-brand-primary transition disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-white disabled:hover:border-slate-200 disabled:hover:text-slate-700"
+                >
+                  Next →
+                </button>
+              </div>
+            </div>
+          )}
+
+           {/* View All Doctors Directory Link */}
+           <div className="mt-6 text-center">
+             <a
+               href="/doctors"
+               className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-primary hover:text-brand-primary-hover hover:underline transition"
+             >
+               <span>View All Doctors Directory</span>
+               <ArrowRight className="w-4 h-4" />
+             </a>
+           </div>
+        </>
       )}
     </div>
   );

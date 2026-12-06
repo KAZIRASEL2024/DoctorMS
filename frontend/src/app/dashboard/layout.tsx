@@ -15,14 +15,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
 
   useEffect(() => {
-    // Only redirect if hydration is complete and no credentials exist in state or storage
     if (!isLoading && isHydrated) {
       const storedToken =
         typeof window !== "undefined"
           ? (localStorage.getItem("access_token") || localStorage.getItem("token"))
           : null;
       if (!user && !token && !storedToken) {
-        router.push("/login");
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+        router.push(`/login?redirect=${redirect}`);
       }
     }
   }, [user, token, isLoading, isHydrated, router]);

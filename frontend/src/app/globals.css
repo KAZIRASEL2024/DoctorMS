@@ -4,12 +4,15 @@
 
 @layer base {
   :root {
-    --brand-primary: #059669;
-    --brand-button: #047857;
-    --brand-tint: #ECFDF5;
-    --brand-soft-tint: var(--brand-tint, #ECFDF5);
+    /* Master Brand Color System - Default to Deep Navy */
+    --brand-primary: #0A3161;
+    --brand-primary-hover: #072448;
+    --brand-tint: #F7FAFF;
+    --brand-soft-tint: var(--brand-tint, #F7FAFF);
     --brand-bg: #FFFFFF;
     --brand-text: #0F172A;
+
+    --brand-button: #072448;
 
     --background: 210 40% 98%;
     --foreground: 222 47% 11%;
@@ -20,7 +23,7 @@
     --popover: 0 0% 100%;
     --popover-foreground: 222 47% 11%;
 
-    --primary: 160 84% 39%;
+    --primary: 217 73% 21%;
     --primary-foreground: 0 0% 100%;
 
     --secondary: 210 40% 96.1%;
@@ -29,15 +32,15 @@
     --muted: 210 40% 96.1%;
     --muted-foreground: 215.4 16.3% 46.9%;
 
-    --accent: 152 76% 94%;
-    --accent-foreground: 160 84% 25%;
+    --accent: 217 73% 94%;
+    --accent-foreground: 217 73% 25%;
 
     --destructive: 0 84.2% 60.2%;
     --destructive-foreground: 210 40% 98%;
 
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
-    --ring: 160 84% 39%;
+    --ring: 217 73% 21%;
 
     --radius: 0.5rem;
   }
@@ -99,6 +102,9 @@ body {
   .bg-brand-primary {
     background-color: var(--brand-primary) !important;
   }
+  .bg-brand-primary-hover {
+    background-color: var(--brand-primary-hover) !important;
+  }
   .bg-brand-button {
     background-color: var(--brand-button) !important;
   }
@@ -111,6 +117,9 @@ body {
   .text-brand-primary {
     color: var(--brand-primary) !important;
   }
+  .text-brand-primary-hover {
+    color: var(--brand-primary-hover) !important;
+  }
   .text-brand-button {
     color: var(--brand-button) !important;
   }
@@ -122,6 +131,23 @@ body {
   }
   .border-brand-tint {
     border-color: var(--brand-tint) !important;
+  }
+
+  /* Semantic Brand Color Utilities */
+  .bg-brand {
+    background-color: var(--brand-primary) !important;
+  }
+  .hover\:bg-brand-hover:hover {
+    background-color: var(--brand-primary-hover) !important;
+  }
+  .text-brand {
+    color: var(--brand-primary) !important;
+  }
+  .border-brand {
+    border-color: var(--brand-primary) !important;
+  }
+  .bg-brand-tint {
+    background-color: var(--brand-tint) !important;
   }
 
   /* Override Brand Color Utilities to use Dynamic CSS Variables */
@@ -433,4 +459,37 @@ body {
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-color: rgba(148, 163, 184, 0.18) !important;
+}
+
+.speciality-tile:hover .speciality-icon,
+.speciality-tile:hover .speciality-label {
+  color: #ffffff !important;
+}
+.speciality-tile:hover .speciality-icon svg,
+.speciality-tile:hover .speciality-icon path,
+.speciality-tile:hover .speciality-icon circle,
+.speciality-tile:hover .speciality-icon rect,
+.speciality-tile:hover .speciality-icon line,
+.speciality-tile:hover .speciality-icon polyline {
+  stroke: #ffffff !important;
+}
+
+
+
+.hover-card-zoom {
+  position: relative;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1) !important;
+  will-change: transform;
+}
+.hover-card-zoom:hover {
+  transform: translateY(-6px) scale(1.08) !important;
+  box-shadow: 0 20px 35px -10px rgba(10, 49, 97, 0.24) !important;
+  z-index: 20 !important;
+}
+.hover-icon-zoom {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+.group:hover .hover-icon-zoom,
+.hover-card-zoom:hover .hover-icon-zoom {
+  transform: scale(1.18) !important;
 }
