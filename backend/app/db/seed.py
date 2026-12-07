@@ -958,6 +958,7 @@ async def seed_demo_data(db: AsyncSession):
         await sync_core_demo_accounts(db, clinic_obj.id)
         await sync_doctor_profiles(db)
         await sync_hospital_units(db, clinic_obj.id)
+        await sync_demo_patient(db, clinic_obj.id)
         await sync_demo_lab_reports(db, clinic_obj.id)
         await sync_nurses(db, clinic_obj.id)
         await sync_lab_tests(db, clinic_obj.id)
@@ -1236,6 +1237,9 @@ async def seed_demo_data(db: AsyncSession):
     db.add_all([token1, token2, token3])
 
     await db.commit()
+    await sync_core_demo_accounts(db, clinic.id)
+    await sync_hospital_units(db, clinic.id)
+    await sync_demo_patient(db, clinic.id)
     await sync_demo_lab_reports(db, clinic.id)
     await sync_nurses(db, clinic.id)
     await sync_lab_tests(db, clinic.id)
@@ -1746,6 +1750,60 @@ async def sync_accountant(db: AsyncSession, clinic_id: uuid.UUID):
         if updated:
             await db.commit()
             print("Updated demo Accountant account role to ACCOUNTANT.")
+
+
+async def sync_demo_patient(db: AsyncSession, clinic_id: uuid.UUID):
+    """Idempotently ensures the demo self-service patient portal account exists."""
+    pat_user = (
+        await db.execute(select(User).where(User.email == "testpatient@example.com"))
+    ).scalar_one_or_none()
+    if not pat_user:
+        pat_user = User(
+            email="testpatient@example.com",
+            hashed_password=hash_password("Patient123!"),
+            first_name="Amina",
+            last_name="Rahman",
+            phone="01711998877",
+            system_role=SystemRole.PATIENT,
+            avatar_url=pick_default_avatar(
+                role="PATIENT",
+                full_name="Amina Rahman",
+                seed="testpatient@example.com",
+            ),
+            is_active=True,
+            is_email_verified=True,
+        )
+        db.add(pat_user)
+        await db.flush()
+
+        existing_pat = (
+            await db.execute(
+                select(Patient).where(
+                    Patient.clinic_id == clinic_id,
+                    Patient.user_id == pat_user.id,
+                )
+            )
+        ).scalar_one_or_none()
+        if not existing_pat:
+            db.add(
+                Patient(
+                    clinic_id=clinic_id,
+                    user_id=pat_user.id,
+                    mrn="MRN-2026-0004",
+                    first_name="Amina",
+                    last_name="Rahman",
+                    date_of_birth=date(1994, 8, 12),
+                    gender=Gender.FEMALE,
+                    blood_group=BloodGroup.O_POSITIVE,
+                    email="testpatient@example.com",
+                    phone="01711998877",
+                    address_line="Dhanmondi, Dhaka",
+                    allergies=[],
+                    chronic_conditions=[],
+                )
+            )
+        await db.commit()
+        print("Seeded demo Patient portal account (testpatient@example.com / Patient123!).")
 
 
 

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +12,9 @@ from app.core.config import settings
 from app.api.v1.router import api_v1_router
 from app.db.session import engine, AsyncSessionLocal, get_db
 from app.db.seed import seed_demo_data
+from app.models.appointment import Appointment
+from app.models.doctor import DoctorProfile
+from app.models.patient import Patient
 from app.api.v1.public import flush_all_public_cache
 
 logger = logging.getLogger(__name__)
@@ -19,12 +22,31 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Seeds initial demo records idempotently (schema managed strictly via Alembic) and handles shutdown."""
-    async with AsyncSessionLocal() as session:
-        try:
-            await seed_demo_data(session)
-        except Exception as exc:
-            logger.warning("Demo seed skipped or deferred (run 'alembic upgrade head' first): %s", exc)
+    """Checks for an empty database on startup, seeds initial demo data safely, and handles shutdown."""
+    try:
+        async with AsyncSessionLocal() as session:
+            has_doctor = (
+                await session.execute(select(DoctorProfile.id).limit(1))
+            ).scalar_one_or_none()
+            has_patient = (
+                await session.execute(select(Patient.id).limit(1))
+            ).scalar_one_or_none()
+            has_appointment = (
+                await session.execute(select(Appointment.id).limit(1))
+            ).scalar_one_or_none()
+
+            if has_doctor is None and has_patient is None and has_appointment is None:
+                logger.info("Empty database detected on startup; running full demo seed...")
+                await seed_demo_data(session)
+                logger.info("Startup demo database seeding completed.")
+            else:
+                logger.info("Database already contains records; skipping startup demo seed.")
+    except Exception as exc:
+        logger.warning(
+            "Startup demo seed skipped or failed (continuing server startup): %s",
+            exc,
+            exc_info=True,
+        )
 
     # Flush any stale/poisoned public cache keys left from previous deployments so
     # a cold startup never serves empty or malformed cached responses.
