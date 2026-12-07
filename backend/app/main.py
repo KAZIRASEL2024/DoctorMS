@@ -48,7 +48,7 @@ app = FastAPI(
     openapi_url="/openapi.json"
 )
 
-# CORS Middleware - explicit allowlist plus private LAN regex in non-production
+# CORS Middleware - explicit allowlist plus Vercel/LAN origin regex
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.resolved_cors_origins,

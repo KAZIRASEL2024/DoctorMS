@@ -132,16 +132,18 @@ class Settings(BaseSettings):
 
     @property
     def resolved_cors_origin_regex(self) -> Optional[str]:
-        """Allows private RFC-1918 LAN and loopback origins in non-production environments."""
+        """Allows Vercel deployments in all environments and private RFC-1918 LAN/loopback origins in non-production."""
+        vercel_regex = r"https://.*\.vercel\.app"
         if (self.ENVIRONMENT or "development").strip().lower() == "production":
-            return None
+            return vercel_regex
         return (
+            rf"({vercel_regex}|"
             r"^https?://("
             r"localhost|127\.0\.0\.1|"
             r"192\.168\.\d{1,3}\.\d{1,3}|"
             r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
             r"172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
-            r")(:\d+)?$"
+            r")(:\d+)?$)"
         )
 
     @property
