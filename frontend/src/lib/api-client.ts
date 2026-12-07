@@ -1,7 +1,7 @@
 /**
  * Centralized API Client with JWT Auth & Multi-Tenant X-Clinic-ID header injection.
  * Resolves LAN / localhost backend URL dynamically when NEXT_PUBLIC_API_URL is unset,
- * and enforces a 10s request timeout so unreachable servers never hang UI spinners.
+ * and enforces a 60s request timeout so unreachable servers never hang UI spinners.
  */
 export const getBaseUrl = (): string => {
   if (process.env.NEXT_PUBLIC_API_URL) {
@@ -83,7 +83,7 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     headers["X-Clinic-ID"] = activeClinicId;
   }
 
-  const timeoutMs = options.timeout ?? 10000;
+  const timeoutMs = options.timeout ?? 60000;
 
   // Perform a single fetch with the given init, enforcing the request timeout.
   async function doFetch(init: RequestInit): Promise<Response> {

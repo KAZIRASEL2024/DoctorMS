@@ -96,9 +96,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setActiveClinicId(storedClinicId || storedUser.clinic_memberships?.[0]?.clinic_id || null);
       }
 
-      // Background silent verification using strict 8s timeout; preserve cached session if offline
+      // Background silent verification using strict 60s timeout; preserve cached session if offline
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      const timeoutId = setTimeout(() => controller.abort(), 60000);
       fetch(`${getBaseUrl()}/auth/me`, {
         headers: {
           Authorization: `Bearer ${storedToken}`,
@@ -201,7 +201,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return persistAuthSession(arg1, arg2, userDataArg, defaultClinicId);
     }
 
-    // Credential authentication mode using apiClient with strict 8000ms timeout
+    // Credential authentication mode using apiClient with 60000ms timeout
     try {
       const data = await apiClient<{
         access_token: string;
@@ -211,7 +211,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }>("/auth/login", {
         method: "POST",
         body: JSON.stringify({ email: arg1.trim(), password: arg2 }),
-        timeout: 8000,
+        timeout: 60000,
       });
 
       if (!data?.access_token) {
@@ -222,7 +222,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!resolvedUser) {
         try {
           resolvedUser = await apiClient<User>("/auth/me", {
-            timeout: 8000,
+            timeout: 60000,
             headers: {
               Authorization: `Bearer ${data.access_token}`,
               ...(data.active_clinic_id ? { "X-Clinic-ID": data.active_clinic_id } : {}),

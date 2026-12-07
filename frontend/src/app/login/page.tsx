@@ -217,7 +217,7 @@ function LoginFormContent() {
               "Login timed out. Please verify the FastAPI backend server is running on port 8000."
             )
           );
-        }, 9000);
+        }, 60000);
       });
 
       const loggedUser = await Promise.race([
@@ -330,13 +330,13 @@ function LoginFormContent() {
               "Login timed out. Please verify the FastAPI backend server is running on port 8000."
             )
           );
-        }, 9000);
+        }, 60000);
       });
 
       const data = await Promise.race([
         apiClient<any>("/auth/patient-register", {
           method: "POST",
-          timeout: 8000,
+          timeout: 60000,
           body: JSON.stringify({
             first_name: firstName,
             last_name: lastName,
