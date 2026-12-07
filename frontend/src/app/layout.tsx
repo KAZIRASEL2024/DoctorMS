@@ -1,5 +1,4 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 import { ReactQueryProvider } from "@/lib/query-provider";
 import { AuthProvider } from "@/lib/auth-context";
@@ -10,20 +9,6 @@ import { ProfilePreviewProvider } from "@/context/profile-preview-context";
 import { ThemeCustomizerProvider } from "@/context/ThemeCustomizerContext";
 import { ThemeCustomizer } from "@/components/layout/ThemeCustomizer";
 import HospitalChatbotWidget from "@/components/HospitalChatbotWidget";
-
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-  variable: "--font-jakarta",
-  display: "swap",
-});
-
-const inter = Inter({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
-  display: "swap",
-});
 
 export const metadata: Metadata = {
   title: "DoctorMS - Doctor & Clinic Management System",
@@ -87,7 +72,6 @@ export default async function RootLayout({
   return (
     <html
       lang="en"
-      className={`${plusJakartaSans.variable} ${inter.variable}`}
       style={{
         ["--brand-primary" as any]: brandPrimary,
         ["--brand-button" as any]: brandButton,
@@ -97,7 +81,7 @@ export default async function RootLayout({
         ["--brand-text" as any]: brandText,
       }}
     >
-      <body className={`${plusJakartaSans.className} font-sans antialiased text-slate-900 bg-[#F4F7FB] selection:bg-emerald-100 selection:text-emerald-900`}>
+      <body className="font-sans antialiased text-slate-900 bg-[#F4F7FB] selection:bg-emerald-100 selection:text-emerald-900">
         <ReactQueryProvider>
           <AuthProvider>
             <BrandingProvider initialBranding={initialBranding}>
