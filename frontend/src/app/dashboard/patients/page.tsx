@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiFetch } from "@/lib/api-client";
 import { Patient, LabReport } from "@/types";
 import { CredentialsModal, UserCredentialsTarget } from "@/components/admin/credentials-modal";
 import {
@@ -125,7 +125,7 @@ export default function PatientsListPage() {
           typeof window !== "undefined"
             ? localStorage.getItem("access_token") || localStorage.getItem("token")
             : "";
-        const res = await fetch(`/api/v1/patients/${selectedPatientId}/lab-reports/upload`, {
+        const res = await apiFetch(`/patients/${selectedPatientId}/lab-reports/upload`, {
           method: "POST",
           headers: {
             ...(token ? { Authorization: `Bearer ${token}` } : {}),

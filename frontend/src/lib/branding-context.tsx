@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { DEFAULT_BRAND_COLORS, type WebsiteSettings } from "@/lib/branding";
+import { apiFetch } from "@/lib/api-client";
 
 export { DEFAULT_BRAND_COLORS, type WebsiteSettings };
 
@@ -109,7 +110,7 @@ export const BrandingProvider: React.FC<{
     let isMounted = true;
     const fetchFreshSettings = async () => {
       try {
-        const res = await fetch("/api/v1/settings/public");
+        const res = await apiFetch("/settings/public");
         if (res.ok) {
           const freshData: WebsiteSettings = await res.json();
           if (isMounted) {

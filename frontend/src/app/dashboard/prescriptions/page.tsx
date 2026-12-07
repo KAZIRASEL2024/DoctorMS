@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiFetch, buildApiUrl } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import {
   FileText,
@@ -46,14 +46,15 @@ export default function PrescriptionsHistoryPage() {
 
   const handlePrint = (rxId: string) => {
     const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
-    window.open(`/api/v1/prescriptions/${rxId}/print-html?token=${token || ""}`, "_blank");
+    window.open(buildApiUrl(`/prescriptions/${rxId}/print-html`, { token: token || "" }), "_blank");
   };
 
   const handleDownload = async (rxId: string, code: string) => {
     try {
       const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
       const activeClinicId = typeof window !== "undefined" ? localStorage.getItem("active_clinic_id") : "";
-      const res = await fetch(`/api/v1/prescriptions/${rxId}/pdf?token=${token || ""}`, {
+      const res = await apiFetch(`/prescriptions/${rxId}/pdf`, {
+        params: { token: token || "" },
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(activeClinicId ? { "X-Clinic-ID": activeClinicId } : {}),
@@ -71,7 +72,7 @@ export default function PrescriptionsHistoryPage() {
       document.body.removeChild(a);
     } catch {
       const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
-      window.open(`/api/v1/prescriptions/${rxId}/pdf?token=${token || ""}`, "_blank");
+      window.open(buildApiUrl(`/prescriptions/${rxId}/pdf`, { token: token || "" }), "_blank");
     }
   };
 

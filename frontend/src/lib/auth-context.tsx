@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from "react";
 import { User, ClinicMembership, ClinicRole, SystemRole } from "@/types";
-import { apiClient, getBaseUrl } from "@/lib/api-client";
+import { apiClient, apiFetch, buildApiUrl } from "@/lib/api-client";
 
 interface AuthContextType {
   user: User | null;
@@ -57,7 +57,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Best-effort server-side revocation of both access & refresh tokens so
       // logged-out / stolen tokens cannot be reused (Redis JWT blocklist).
       try {
-        await fetch(`${getBaseUrl()}/auth/logout`, {
+        await fetch(buildApiUrl("/auth/logout"), {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -99,7 +99,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Background silent verification using strict 60s timeout; preserve cached session if offline
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 60000);
-      fetch(`${getBaseUrl()}/auth/me`, {
+      apiFetch("/auth/me", {
         headers: {
           Authorization: `Bearer ${storedToken}`,
           ...(storedClinicId ? { "X-Clinic-ID": storedClinicId } : {}),

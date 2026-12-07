@@ -4,6 +4,7 @@ import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import { PublicNavbar } from "@/components/layout/public-navbar";
 import { BackButton } from "@/components/ui/back-button";
 import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
@@ -82,11 +83,11 @@ function NurseDirectoryContent() {
   const fetchNurses = async (loc?: string) => {
     setIsLoading(true);
     try {
-      let url = "/api/v1/public/nurses";
+      let url = "/public/nurses";
       if (loc && loc !== "All Areas" && loc.trim() !== "") {
         url += `?location=${encodeURIComponent(loc.trim())}`;
       }
-      const res = await fetch(url);
+      const res = await apiFetch(url);
       if (res.ok) {
         const data = await res.json();
         setNurses(data);
@@ -204,7 +205,7 @@ function NurseDirectoryContent() {
     setBookingError(null);
 
     try {
-      const res = await fetch("/api/v1/nurses/bookings", {
+      const res = await apiFetch("/nurses/bookings", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, buildApiUrl } from "@/lib/api-client";
 import {
   Stethoscope,
   Activity,
@@ -166,7 +166,7 @@ export default function DoctorConsultationPage() {
               type="button"
               onClick={() => {
                 const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : "";
-                window.open(`/api/v1/prescriptions/${issuedRx.id}/print-html?token=${token || ""}`, "_blank");
+                window.open(buildApiUrl(`/prescriptions/${issuedRx.id}/print-html`, { token: token || "" }), "_blank");
               }}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             >

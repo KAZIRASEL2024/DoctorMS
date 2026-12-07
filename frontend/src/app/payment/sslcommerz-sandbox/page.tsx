@@ -3,6 +3,7 @@
 import React, { useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { apiFetch } from "@/lib/api-client";
 import {
   ShieldCheck,
   CreditCard,
@@ -107,7 +108,7 @@ function SSLCommerzSandboxContent() {
         amount: amount,
       };
 
-      const res = await fetch("/api/v1/payments/sslcommerz/success", {
+      const res = await apiFetch("/payments/sslcommerz/success", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import { CheckCircle2, X } from "lucide-react";
 import { NurseRatingModal } from "@/components/nurse/nurse-rating-modal";
 import { PaymentSandboxModal } from "@/components/modals/PaymentSandboxModal";
@@ -50,7 +51,7 @@ export default function PatientDashboardPage() {
     const fetchData = async () => {
       try {
         // Fetch profile
-        const profRes = await fetch(`/api/v1/auth/profile`, {
+        const profRes = await apiFetch("/auth/profile", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (profRes.ok) {
@@ -59,7 +60,7 @@ export default function PatientDashboardPage() {
         }
 
         // Fetch appointments
-        const apptRes = await fetch(`/api/v1/appointments`, {
+        const apptRes = await apiFetch("/appointments", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (apptRes.ok) {
@@ -68,7 +69,7 @@ export default function PatientDashboardPage() {
         }
 
         // Fetch assigned hospital unit (bed/cabin)
-        const unitRes = await fetch(`/api/v1/units/my-unit`, {
+        const unitRes = await apiFetch("/units/my-unit", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (unitRes.ok) {
@@ -77,7 +78,7 @@ export default function PatientDashboardPage() {
         }
 
         // Fetch billing summary
-        const billRes = await fetch(`/api/v1/invoices/my-summary`, {
+        const billRes = await apiFetch("/invoices/my-summary", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (billRes.ok) {
@@ -86,7 +87,7 @@ export default function PatientDashboardPage() {
         }
 
         // Fetch nurse bookings
-        const nurseRes = await fetch(`/api/v1/nurse-bookings/patient`, {
+        const nurseRes = await apiFetch("/nurse-bookings/patient", {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (nurseRes.ok) {
@@ -154,7 +155,7 @@ export default function PatientDashboardPage() {
     setIsCancelling(true);
     setCancelError(null);
     try {
-      const res = await fetch(`/api/v1/appointments/${cancelTargetAppt.id}/cancel`, {
+      const res = await apiFetch(`/appointments/${cancelTargetAppt.id}/cancel`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -182,7 +183,7 @@ export default function PatientDashboardPage() {
       );
 
       // Refresh billing summary because unpaid Due invoice for cancelled appointment is voided
-      fetch(`/api/v1/invoices/my-summary`, {
+      apiFetch("/invoices/my-summary", {
         headers: { Authorization: `Bearer ${token}` },
       })
         .then((r) => (r.ok ? r.json() : null))
@@ -315,8 +316,8 @@ export default function PatientDashboardPage() {
           onSuccess={async (res) => {
             if (!token) return;
             const targetNb = sandboxPayNurseBooking;
-            const payRes = await fetch(
-              `/api/v1/invoices/${targetNb.invoice_id}/patient-pay`,
+            const payRes = await apiFetch(
+              `/invoices/${targetNb.invoice_id}/patient-pay`,
               {
                 method: "POST",
                 headers: {
@@ -350,7 +351,7 @@ export default function PatientDashboardPage() {
                   : item
               )
             );
-            fetch(`/api/v1/invoices/my-summary`, {
+            apiFetch("/invoices/my-summary", {
               headers: { Authorization: `Bearer ${token}` },
             })
               .then((r) => (r.ok ? r.json() : null))

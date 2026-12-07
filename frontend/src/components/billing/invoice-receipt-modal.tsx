@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { useBranding } from "@/lib/branding-context";
+import { buildApiUrl } from "@/lib/api-client";
 import { resolveImageUrl } from "@/lib/utils";
 import {
   Printer,
@@ -660,7 +661,7 @@ export function InvoiceReceiptModal({
         {/* Modal Bottom Action Bar (no-print) */}
         <div className="p-3 sm:p-4 border-t border-slate-100 bg-slate-50/80 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 no-print shrink-0">
           <a
-            href={`/api/v1/billing/invoices/${invoice.id}/print-html`}
+            href={buildApiUrl(`/billing/invoices/${invoice.id}/print-html`)}
             target="_blank"
             rel="noopener noreferrer"
             className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center justify-center sm:justify-start gap-1.5 transition min-h-[38px]"

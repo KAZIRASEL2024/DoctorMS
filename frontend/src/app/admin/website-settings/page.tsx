@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useBranding } from "@/lib/branding-context";
+import { apiFetch } from "@/lib/api-client";
 import {
   Building,
   Upload,
@@ -68,7 +69,7 @@ export default function WebsiteSettingsPage() {
   useEffect(() => {
     const fetchSettings = async () => {
       try {
-        const res = await fetch("/api/v1/settings/public");
+        const res = await apiFetch("/settings/public");
         if (res.ok) {
           const data: SettingsData = await res.json();
           setHospitalName(data.hospital_name || "");
@@ -120,7 +121,7 @@ export default function WebsiteSettingsPage() {
           formData.append("logo_data_url", logoUrl);
         }
 
-        const logoRes = await fetch("/api/v1/settings/upload-logo", {
+        const logoRes = await apiFetch("/settings/upload-logo", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -135,7 +136,7 @@ export default function WebsiteSettingsPage() {
       }
 
       // Update text settings
-      const res = await fetch("/api/v1/settings/website", {
+      const res = await apiFetch("/settings/website", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

@@ -214,7 +214,7 @@ function LoginFormContent() {
         failsafeTimer = setTimeout(() => {
           reject(
             new Error(
-              "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+              "Login timed out. The backend server may be starting up—please try again."
             )
           );
         }, 60000);
@@ -259,7 +259,7 @@ function LoginFormContent() {
         setLoginError(
           err?.message?.includes("Login timed out")
             ? err.message
-            : "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+            : "Login timed out. The backend server may be starting up—please try again."
         );
       } else {
         setLoginError(err?.message || "Authentication failed");
@@ -327,7 +327,7 @@ function LoginFormContent() {
         failsafeTimer = setTimeout(() => {
           reject(
             new Error(
-              "Login timed out. Please verify the FastAPI backend server is running on port 8000."
+              "Login timed out. The backend server may be starting up—please try again."
             )
           );
         }, 60000);

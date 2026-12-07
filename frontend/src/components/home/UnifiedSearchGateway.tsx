@@ -4,7 +4,7 @@ import React, { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiFetch } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
 import { DoctorProfile } from "@/types";
 import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
@@ -173,7 +173,7 @@ export const UnifiedSearchGateway: React.FC<UnifiedSearchGatewayProps> = ({
   const { data: doctors = [] } = useQuery<DoctorProfile[]>({
     queryKey: ["public-doctors"],
     queryFn: async () => {
-      const res = await fetch("/api/v1/doctors");
+      const res = await apiFetch("/doctors");
       if (!res.ok) return [];
       const data = await res.json();
       return Array.isArray(data) ? data : data?.items || [];

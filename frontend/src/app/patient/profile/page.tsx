@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch, buildApiUrl } from "@/lib/api-client";
 import {
   User as UserIcon,
   Mail,
@@ -57,7 +58,7 @@ export default function PatientProfilePage() {
   useEffect(() => {
     const fetchProfile = async () => {
       try {
-        const res = await fetch(`/api/v1/auth/profile`, {
+        const res = await apiFetch("/auth/profile", {
           headers: { Authorization: `Bearer ${token}` },
         });
 
@@ -100,7 +101,7 @@ export default function PatientProfilePage() {
 
   const fetchLabReports = async (pid: string) => {
     try {
-      const res = await fetch(`/api/v1/patients/${pid}/lab-reports`, {
+      const res = await apiFetch(`/patients/${pid}/lab-reports`, {
         headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       });
       if (res.ok) {
@@ -126,7 +127,7 @@ export default function PatientProfilePage() {
         formData.append("test_date", uploadDate);
         formData.append("result_summary", uploadSummary || `Uploaded ${uploadFile.name}`);
 
-        const res = await fetch(`/api/v1/patients/${patientId}/lab-reports/upload`, {
+        const res = await apiFetch(`/patients/${patientId}/lab-reports/upload`, {
           method: "POST",
           headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           body: formData,
@@ -134,7 +135,7 @@ export default function PatientProfilePage() {
 
         if (!res.ok) throw new Error("Failed to upload lab report PDF");
       } else {
-        const res = await fetch(`/api/v1/patients/${patientId}/lab-reports`, {
+        const res = await apiFetch(`/patients/${patientId}/lab-reports`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -186,7 +187,7 @@ export default function PatientProfilePage() {
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const res = await fetch(`/api/v1/auth/profile`, {
+      const res = await apiFetch("/auth/profile", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -508,7 +509,7 @@ export default function PatientProfilePage() {
 
                   <div className="flex items-center gap-2 shrink-0">
                     <a
-                      href={`/api/v1/patients/${patientId}/lab-reports/${report.id}/print-html?token=${token || ""}`}
+                      href={buildApiUrl(`/patients/${patientId}/lab-reports/${report.id}/print-html`, { token: token || "" })}
                       target="_blank"
                       rel="noreferrer"
                       className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-sm transition"

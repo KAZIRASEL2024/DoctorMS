@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import {
   HeartPulse,
   Calendar,
@@ -46,7 +47,7 @@ export default function NurseDashboardPage() {
     if (!token) return;
     try {
       // 1. Fetch Profile
-      const profRes = await fetch("/api/v1/nurse/me/profile", {
+      const profRes = await apiFetch("/nurse/me/profile", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (profRes.ok) {
@@ -55,7 +56,7 @@ export default function NurseDashboardPage() {
       }
 
       // 2. Fetch Bookings
-      const bookRes = await fetch("/api/v1/nurse/me/bookings", {
+      const bookRes = await apiFetch("/nurse/me/bookings", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (bookRes.ok) {
@@ -76,7 +77,7 @@ export default function NurseDashboardPage() {
   const handleStartDuty = async (bookingId: string) => {
     setActionLoadingId(bookingId);
     try {
-      const res = await fetch(`/api/v1/nurse/bookings/${bookingId}/start-duty`, {
+      const res = await apiFetch(`/nurse/bookings/${bookingId}/start-duty`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -104,7 +105,7 @@ export default function NurseDashboardPage() {
   const handleEndDuty = async (bookingId: string) => {
     setActionLoadingId(bookingId);
     try {
-      const res = await fetch(`/api/v1/nurse/bookings/${bookingId}/end-duty`, {
+      const res = await apiFetch(`/nurse/bookings/${bookingId}/end-duty`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -137,7 +138,7 @@ export default function NurseDashboardPage() {
   const handleToggleAvailability = async () => {
     if (!profile) return;
     try {
-      const res = await fetch("/api/v1/nurse/me/availability", {
+      const res = await apiFetch("/nurse/me/availability", {
         method: "PATCH",
         headers: { Authorization: `Bearer ${token}` },
       });

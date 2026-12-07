@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Star, X, HeartPulse, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 
 interface NurseRatingModalProps {
   bookingId: string;
@@ -49,7 +50,7 @@ export function NurseRatingModal({
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`/api/v1/nurse-bookings/${bookingId}/review`, {
+      const res = await apiFetch(`/nurse-bookings/${bookingId}/review`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import {
   User as UserIcon,
   Mail,
@@ -138,7 +139,7 @@ export default function DoctorProfilePage() {
   useEffect(() => {
     const fetchProfile = async () => {
       try {
-        const res = await fetch(`/api/v1/auth/profile`, {
+        const res = await apiFetch("/auth/profile", {
           headers: { Authorization: `Bearer ${token}` },
         });
 
@@ -190,7 +191,7 @@ export default function DoctorProfilePage() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch("/api/v1/doctors/me/avatar", {
+      const res = await apiFetch("/doctors/me/avatar", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
@@ -253,7 +254,7 @@ export default function DoctorProfilePage() {
     setIsSaving(true);
 
     try {
-      const res = await fetch(`/api/v1/doctors/me`, {
+      const res = await apiFetch("/doctors/me", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

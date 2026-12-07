@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiFetch } from "@/lib/api-client";
 import {
   Settings,
   Building,
@@ -247,7 +247,7 @@ export default function ClinicSettingsPage() {
         }
 
         const token = typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
-        const uploadRes = await fetch("/api/v1/settings/upload-logo", {
+        const uploadRes = await apiFetch("/settings/upload-logo", {
           method: "POST",
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: formData,

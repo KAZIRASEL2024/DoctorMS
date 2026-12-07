@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import { DoctorProfile } from "@/types";
 import { formatDoctorName, resolveImageUrl } from "@/lib/utils";
 import {
@@ -73,7 +74,7 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
   const { data: rawDoctors = [], isLoading, error } = useQuery<DoctorProfile[]>({
     queryKey: ["public-doctors"],
     queryFn: async () => {
-      const res = await fetch("/api/v1/doctors");
+      const res = await apiFetch("/doctors");
       if (!res.ok) {
         throw new Error("Failed to load doctor directory");
       }

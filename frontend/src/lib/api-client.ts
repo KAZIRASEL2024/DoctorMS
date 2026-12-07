@@ -1,26 +1,59 @@
 /**
  * Centralized API Client with JWT Auth & Multi-Tenant X-Clinic-ID header injection.
- * Resolves LAN / localhost backend URL dynamically when NEXT_PUBLIC_API_URL is unset,
- * and enforces a 60s request timeout so unreachable servers never hang UI spinners.
+ * Uses NEXT_PUBLIC_API_URL (defaulting to https://doctorms.onrender.com) as the base URL,
+ * and enforces a 60s request timeout so Render cold starts never hang or fail prematurely.
  */
+const DEFAULT_BACKEND_ORIGIN = "https://doctorms.onrender.com";
+export const DEFAULT_REQUEST_TIMEOUT_MS = 60000;
+
 export const getBaseUrl = (): string => {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL;
+  if (typeof window === "undefined" && process.env.BACKEND_INTERNAL_URL) {
+    const internal = process.env.BACKEND_INTERNAL_URL.trim().replace(/\/+$/, "");
+    return internal.endsWith("/api/v1") ? internal : `${internal}/api/v1`;
   }
-  if (typeof window !== "undefined") {
-    const host = window.location.hostname || "localhost";
-    return `http://${host}:8000/api/v1`;
-  }
-  return process.env.BACKEND_INTERNAL_URL
-    ? `${process.env.BACKEND_INTERNAL_URL.replace(/\/$/, "")}/api/v1`
-    : "http://127.0.0.1:8000/api/v1";
+  const raw = (process.env.NEXT_PUBLIC_API_URL || DEFAULT_BACKEND_ORIGIN)
+    .trim()
+    .replace(/\/+$/, "");
+  return raw.endsWith("/api/v1") ? raw : `${raw}/api/v1`;
 };
 
 export const API_BASE_URL = getBaseUrl();
 
+export function buildApiUrl(endpoint: string, params?: Record<string, string | number | boolean | undefined>): string {
+  const baseUrl = getBaseUrl();
+  const cleanEndpoint = endpoint.replace(/^\/?api\/v1\/?/, "/");
+  const normalizedEndpoint = cleanEndpoint.startsWith("/") ? cleanEndpoint : `/${cleanEndpoint}`;
+  let url = `${baseUrl}${normalizedEndpoint}`;
+
+  if (params) {
+    const searchParams = new URLSearchParams();
+    Object.entries(params).forEach(([key, val]) => {
+      if (val !== undefined) searchParams.append(key, String(val));
+    });
+    const queryString = searchParams.toString();
+    if (queryString) {
+      url += `?${queryString}`;
+    }
+  }
+  return url;
+}
+
 interface FetchOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
   timeout?: number;
+}
+
+export async function apiFetch(endpoint: string, options: FetchOptions = {}): Promise<Response> {
+  const { params, timeout, ...init } = options;
+  const url = buildApiUrl(endpoint, params);
+  const timeoutMs = timeout ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const ctrl = new AbortController();
+  const tId = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: init.signal ?? ctrl.signal });
+  } finally {
+    clearTimeout(tId);
+  }
 }
 
 let isRedirectingToLogin = false;
@@ -43,21 +76,7 @@ const isPublicRoute = (rawUrl: string) => {
 };
 
 export async function apiClient<T>(endpoint: string, options: FetchOptions = {}): Promise<T> {
-  const baseUrl = getBaseUrl();
-  const cleanEndpoint = endpoint.replace(/^\/?api\/v1\/?/, "/");
-  const normalizedEndpoint = cleanEndpoint.startsWith("/") ? cleanEndpoint : `/${cleanEndpoint}`;
-  let url = `${baseUrl}${normalizedEndpoint}`;
-
-  if (options.params) {
-    const searchParams = new URLSearchParams();
-    Object.entries(options.params).forEach(([key, val]) => {
-      if (val !== undefined) searchParams.append(key, String(val));
-    });
-    const queryString = searchParams.toString();
-    if (queryString) {
-      url += `?${queryString}`;
-    }
-  }
+  const url = buildApiUrl(endpoint, options.params);
 
   const token = typeof window !== "undefined"
     ? (localStorage.getItem("access_token") || localStorage.getItem("token"))
@@ -83,7 +102,7 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     headers["X-Clinic-ID"] = activeClinicId;
   }
 
-  const timeoutMs = options.timeout ?? 60000;
+  const timeoutMs = options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
   // Perform a single fetch with the given init, enforcing the request timeout.
   async function doFetch(init: RequestInit): Promise<Response> {
@@ -92,9 +111,14 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     try {
       return await fetch(url, { ...init, signal: init.signal ?? ctrl.signal });
     } catch (err: any) {
-      if (err?.name === "AbortError" || err instanceof TypeError) {
+      if (err?.name === "AbortError") {
         throw new Error(
-          "Cannot reach backend server on port 8000. Please ensure FastAPI (uvicorn) is running."
+          "Request timed out. The backend server may be starting up—please try again."
+        );
+      }
+      if (err instanceof TypeError) {
+        throw new Error(
+          "Cannot reach backend server. Please verify the API URL and your network connection."
         );
       }
       throw err;

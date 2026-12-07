@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
+import { apiFetch } from "@/lib/api-client";
 import {
   User,
   Phone,
@@ -64,7 +65,7 @@ export default function NurseProfilePage() {
     if (!token) return;
     try {
       // 1. Fetch Profile
-      const profRes = await fetch("/api/v1/nurse/me/profile", {
+      const profRes = await apiFetch("/nurse/me/profile", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (profRes.ok) {
@@ -81,7 +82,7 @@ export default function NurseProfilePage() {
       }
 
       // 2. Fetch Active duty if any
-      const bookRes = await fetch("/api/v1/nurse/me/bookings", {
+      const bookRes = await apiFetch("/nurse/me/bookings", {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (bookRes.ok) {
@@ -120,7 +121,7 @@ export default function NurseProfilePage() {
     formData.append("file", file);
 
     try {
-      const res = await fetch("/api/v1/nurse/me/avatar", {
+      const res = await apiFetch("/nurse/me/avatar", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
         body: formData,
@@ -159,7 +160,7 @@ export default function NurseProfilePage() {
     setFeedback(null);
 
     try {
-      const res = await fetch("/api/v1/nurse/me/profile", {
+      const res = await apiFetch("/nurse/me/profile", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -200,7 +201,7 @@ export default function NurseProfilePage() {
 
   const handleEndDuty = async (bookingId: string) => {
     try {
-      const res = await fetch(`/api/v1/nurse/bookings/${bookingId}/end-duty`, {
+      const res = await apiFetch(`/nurse/bookings/${bookingId}/end-duty`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });

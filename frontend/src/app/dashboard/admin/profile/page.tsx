@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useAuth } from "@/lib/auth-context";
-import { apiClient } from "@/lib/api-client";
+import { apiClient, apiFetch } from "@/lib/api-client";
 import {
   UserCog,
   ShieldCheck,
@@ -123,7 +123,7 @@ export default function AdminProfilePage() {
           formData.append("avatar_data_url", avatarUrl);
         }
 
-        const uploadRes = await fetch("/api/v1/users/me/avatar", {
+        const uploadRes = await apiFetch("/users/me/avatar", {
           method: "POST",
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: formData,

@@ -10,7 +10,16 @@ const nextConfig = {
     ],
   },
   async rewrites() {
-    const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
+    const rawPublicUrl = (process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "");
+    const publicOrigin =
+      rawPublicUrl && rawPublicUrl !== "/api/v1"
+        ? rawPublicUrl.replace(/\/api\/v1$/, "")
+        : "";
+    const backendUrl = (
+      process.env.BACKEND_INTERNAL_URL ||
+      publicOrigin ||
+      "https://doctorms.onrender.com"
+    ).replace(/\/+$/, "");
     return [
       {
         source: "/api/:path*",
