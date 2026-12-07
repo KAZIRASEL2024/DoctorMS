@@ -1,13 +1,13 @@
 "use client";
 
-import React from "react";
+import React, { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { ShieldCheck, Stethoscope, AlertTriangle, CheckCircle, Calendar, User } from "lucide-react";
 import { BackButton } from "@/components/ui/back-button";
 import { useBranding } from "@/lib/branding-context";
 
-export default function VerifyPrescriptionPage() {
+function VerifyPrescriptionContent() {
   const searchParams = useSearchParams();
   const code = searchParams.get("code") || "SAMPLE-HASH-VERIFICATION";
   const { settings } = useBranding();
@@ -96,5 +96,19 @@ export default function VerifyPrescriptionPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function VerifyPrescriptionPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 text-sm text-slate-500">
+          Verifying prescription...
+        </div>
+      }
+    >
+      <VerifyPrescriptionContent />
+    </Suspense>
   );
 }
