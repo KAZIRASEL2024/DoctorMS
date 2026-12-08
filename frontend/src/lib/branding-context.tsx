@@ -89,10 +89,12 @@ export const BrandingProvider: React.FC<{
         const cached = localStorage.getItem(STORAGE_KEY);
         if (cached) {
           const parsed = JSON.parse(cached);
-          setSettings(parsed);
-          setIsLoading(false);
-          applyBrandingMeta(parsed);
-          applyBrandStyles(parsed);
+          if (parsed && (parsed.hospital_name || parsed.logo_url)) {
+            setSettings(parsed);
+            setIsLoading(false);
+            applyBrandingMeta(parsed);
+            applyBrandStyles(parsed);
+          }
         }
       } catch (e) {
         console.error("Failed to parse cached branding from localStorage", e);
@@ -110,7 +112,10 @@ export const BrandingProvider: React.FC<{
     let isMounted = true;
     const fetchFreshSettings = async () => {
       try {
-        const res = await apiFetch("/settings/public");
+        let res = await apiFetch("/settings/public");
+        if (!res.ok) {
+          res = await apiFetch("/cms");
+        }
         if (res.ok) {
           const freshData: WebsiteSettings = await res.json();
           if (isMounted) {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import { useSidebar } from "@/lib/sidebar-context";
@@ -11,10 +11,21 @@ import { LogOut, Building, ShieldCheck, User as UserIcon, PhoneCall, Menu, X, Pi
 export const Navbar: React.FC = () => {
   const { user, activeMembership, currentRole, switchClinic, logout } = useAuth();
   const { isOpen, isMobileOpen, toggle, isPinned, togglePin } = useSidebar();
-  const { settings, isLoading } = useBranding();
+  const { settings } = useBranding();
   const [logoError, setLogoError] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const mobileOpen = isMobileOpen ?? isOpen;
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [settings?.logo_url]);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.avatar_url]);
+
+  const hospitalName = settings?.hospital_name?.trim() || activeMembership?.clinic_name?.trim() || "Mir Health";
+  const resolvedLogoUrl = resolveImageUrl(settings?.logo_url);
 
   const profileHref =
     currentRole === "PATIENT"
@@ -71,11 +82,11 @@ export const Navbar: React.FC = () => {
         </button>
 
         {/* Dynamic Hospital / Clinic Branding */}
-        <Link href={dashboardHomeHref} className="flex items-center gap-2 min-w-0 hover:opacity-90 transition" title={settings?.hospital_name || "Dashboard"}>
-          {settings?.logo_url && !logoError ? (
+        <Link href={dashboardHomeHref} className="flex items-center gap-2 min-w-0 hover:opacity-90 transition" title={hospitalName}>
+          {resolvedLogoUrl && !logoError ? (
             <img
-              src={resolveImageUrl(settings.logo_url)}
-              alt={settings?.hospital_name || "Hospital Logo"}
+              src={resolvedLogoUrl}
+              alt={hospitalName}
               onError={() => setLogoError(true)}
               className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg object-contain border border-slate-100 shadow-xs shrink-0"
             />
@@ -85,7 +96,7 @@ export const Navbar: React.FC = () => {
             </div>
           )}
           <span className="font-bold text-slate-900 text-xs sm:text-sm truncate max-w-[130px] sm:max-w-[200px]">
-            {settings?.hospital_name || activeMembership?.clinic_name || "Mir Health"}
+            {hospitalName}
           </span>
         </Link>
 

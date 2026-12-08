@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { getBaseUrl } from "@/lib/api-client";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -52,16 +53,42 @@ export function resolveImageUrl(url?: string | null): string {
   if (!url || typeof url !== "string") return "";
   const trimmed = url.trim();
   if (!trimmed) return "";
-  if (
-    trimmed.startsWith("data:") ||
-    trimmed.startsWith("blob:") ||
-    trimmed.startsWith("http://") ||
-    trimmed.startsWith("https://")
-  ) {
+  if (trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
     return trimmed;
   }
-  // Ensure leading slash for relative uploads
-  return trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+
+  const backendOrigin = getBaseUrl().replace(/\/api\/v1\/?$/, "");
+  const hasHttpBackendOrigin =
+    backendOrigin.startsWith("http://") || backendOrigin.startsWith("https://");
+
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+    if (hasHttpBackendOrigin) {
+      try {
+        const parsed = new URL(trimmed);
+        const isLocalUpload =
+          (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") &&
+          (parsed.pathname.startsWith("/uploads/") || parsed.pathname.startsWith("/api/v1/uploads/"));
+        const targetIsLocal =
+          backendOrigin.includes("://localhost") || backendOrigin.includes("://127.0.0.1");
+        if (isLocalUpload && !targetIsLocal) {
+          return `${backendOrigin}${parsed.pathname}${parsed.search}`;
+        }
+      } catch {
+        // Return original URL if parsing fails
+      }
+    }
+    return trimmed;
+  }
+
+  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  if (
+    hasHttpBackendOrigin &&
+    (normalizedPath.startsWith("/uploads/") || normalizedPath.startsWith("/api/v1/uploads/"))
+  ) {
+    return `${backendOrigin}${normalizedPath}`;
+  }
+
+  return normalizedPath;
 }
 
 /**

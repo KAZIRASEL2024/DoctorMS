@@ -109,8 +109,13 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
   };
 
   const settings = propSettings || contextSettings;
-  const hospitalName = settings?.hospital_name;
-  const tagline = settings?.tagline;
+  const hospitalName = settings?.hospital_name?.trim() || "Mir Health";
+  const tagline = settings?.tagline?.trim() || "Smart EMR & Patient Management";
+  const resolvedLogoUrl = resolveImageUrl(settings?.logo_url);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [settings?.logo_url]);
 
   const navItemClass = (active: boolean) =>
     `px-3 py-2 rounded-lg cursor-pointer transition-all duration-150 whitespace-nowrap shrink-0 hover:bg-[var(--brand-soft-tint)] hover:text-[var(--brand-primary)] ${
@@ -132,10 +137,10 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               }}
               className="flex items-center gap-3 group shrink-0"
             >
-              {settings?.logo_url && !logoError ? (
+              {resolvedLogoUrl && !logoError ? (
                 <img
-                  src={resolveImageUrl(settings.logo_url)}
-                  alt={hospitalName || "Hospital"}
+                  src={resolvedLogoUrl}
+                  alt={hospitalName}
                   onError={() => setLogoError(true)}
                   className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl object-contain border border-slate-200 shadow-xs shrink-0"
                 />
@@ -146,10 +151,10 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
               )}
               <div className="shrink-0">
                 <span className="text-xl font-bold text-brand-primary leading-tight whitespace-nowrap block">
-                  {hospitalName || "Mir Health"}
+                  {hospitalName}
                 </span>
                 <span className="text-xs font-medium text-slate-600 leading-tight whitespace-nowrap block">
-                  {tagline || "Smart EMR & Patient Management"}
+                  {tagline}
                 </span>
               </div>
             </a>
@@ -321,10 +326,10 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-slate-100">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {settings?.logo_url && !logoError ? (
+                  {resolvedLogoUrl && !logoError ? (
                     <img
-                      src={resolveImageUrl(settings.logo_url)}
-                      alt={hospitalName || "Hospital"}
+                      src={resolvedLogoUrl}
+                      alt={hospitalName}
                       onError={() => setLogoError(true)}
                       className="w-8 h-8 rounded-xl object-contain border border-slate-200 shadow-xs shrink-0"
                     />
@@ -334,7 +339,7 @@ export const PublicNavbar: React.FC<PublicNavbarProps> = ({ settings: propSettin
                     </div>
                   )}
                   <div className="min-w-0">
-                    <div className="font-bold text-sm text-slate-900 truncate">{hospitalName || "Mir Health"}</div>
+                    <div className="font-bold text-sm text-slate-900 truncate">{hospitalName}</div>
                     <div className="text-[10px] text-slate-500 truncate">Patient Navigation</div>
                   </div>
                 </div>

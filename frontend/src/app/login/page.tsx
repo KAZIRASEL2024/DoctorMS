@@ -67,6 +67,7 @@ function LoginFormContent() {
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoginLoading, setIsLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
+  const [hasSubmittedLogin, setHasSubmittedLogin] = useState(false);
 
   // Login validation state
   const [loginErrors, setLoginErrors] = useState<{ email?: string; password?: string }>({});
@@ -112,13 +113,16 @@ function LoginFormContent() {
   }, [searchParams]);
 
   // Only show the "Session expired or unauthorized" banner when an actual logged-in session expired
+  // and no redirect booking prompt is overriding the initial login state.
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
       const wasExpired = sessionStorage.getItem("auth_session_expired") === "1";
       if (wasExpired) {
         sessionStorage.removeItem("auth_session_expired");
-        setLoginError("Session expired or unauthorized. Please log in again.");
+        if (!redirectUrl) {
+          setLoginError("Session expired or unauthorized. Please log in again.");
+        }
       }
     } catch {}
 
@@ -127,7 +131,11 @@ function LoginFormContent() {
         clearTimeout(redirectFallbackTimerRef.current);
       }
     };
-  }, []);
+  }, [redirectUrl]);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [settings?.logo_url]);
 
   // Live password criteria for registration
   const regPwCriteria = {
@@ -214,11 +222,13 @@ function LoginFormContent() {
     setLoginEmail(role.email);
     setLoginPassword(role.pass);
     setLoginError(null);
+    setHasSubmittedLogin(false);
     setLoginErrors({});
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setHasSubmittedLogin(true);
     setLoginError(null);
 
     const emailErr = validateLoginField("email", loginEmail);
@@ -434,6 +444,11 @@ function LoginFormContent() {
     }
   };
 
+  const resolvedLogoUrl = resolveImageUrl(settings?.logo_url);
+  const hospitalName = settings?.hospital_name?.trim() || "Mir Health";
+  const hospitalTagline = settings?.tagline?.trim() || "Advanced Care & Hospital Management";
+  const shouldShowLoginError = Boolean(loginError) && (!redirectUrl || hasSubmittedLogin);
+
   return (
     <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 sm:p-6 md:p-8">
       {/* Centered Split-Card Container */}
@@ -464,10 +479,10 @@ function LoginFormContent() {
             aria-label="Go to Home"
             className="flex items-center gap-3 mb-5 cursor-pointer group transition-opacity hover:opacity-90"
           >
-            {settings?.logo_url && !logoError ? (
+            {resolvedLogoUrl && !logoError ? (
               <img
-                src={resolveImageUrl(settings.logo_url)}
-                alt={settings?.hospital_name || "Logo"}
+                src={resolvedLogoUrl}
+                alt={hospitalName}
                 onError={() => setLogoError(true)}
                 className="w-10 h-10 rounded-xl object-contain border border-slate-200 shadow-sm shrink-0"
               />
@@ -478,10 +493,10 @@ function LoginFormContent() {
             )}
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-slate-900 tracking-tight leading-tight truncate">
-                {settings?.hospital_name || "Mir Health"}
+                {hospitalName}
               </h1>
               <p className="text-xs text-slate-600 truncate">
-                {settings?.tagline || "Advanced Care & Hospital Management"}
+                {hospitalTagline}
               </p>
             </div>
           </Link>
@@ -528,7 +543,7 @@ function LoginFormContent() {
                 </div>
               </div>
 
-              {loginError && (
+              {shouldShowLoginError && (
                 <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                   <span>{loginError}</span>
@@ -1108,6 +1123,7 @@ function LoginFormContent() {
                   onClick={() => {
                     setActiveTab("login");
                     setLoginError(null);
+                    setHasSubmittedLogin(false);
                   }}
                   className="text-emerald-600 hover:text-emerald-700 font-semibold underline underline-offset-2 ml-1"
                 >

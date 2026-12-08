@@ -49,6 +49,13 @@ export const Sidebar: React.FC = () => {
   const [isHovered, setIsHovered] = useState(false);
   const [logoError, setLogoError] = useState(false);
 
+  const hospitalName = settings?.hospital_name?.trim() || "Mir Health";
+  const resolvedLogoUrl = resolveImageUrl(settings?.logo_url);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [settings?.logo_url]);
+
   // Mobile drawer open state
   const mobileOpen = isMobileOpen ?? isOpen;
   const sidebarType = prefs.sidebarType;
@@ -182,7 +189,7 @@ export const Sidebar: React.FC = () => {
               className="flex items-center gap-2 pe-3 border-e border-slate-700/80 hover:opacity-90"
             >
               <span className="font-bold text-sm text-white whitespace-nowrap">
-                {settings?.hospital_name || "Mir Health"}
+                {hospitalName}
               </span>
             </Link>
             <div className="flex items-center gap-1">
@@ -244,12 +251,12 @@ export const Sidebar: React.FC = () => {
             className={`flex items-center gap-3 min-w-0 hover:opacity-90 transition ${
               showLabels ? "w-auto justify-start" : "lg:justify-center w-auto"
             }`}
-            title={settings?.hospital_name || "Mir Health"}
+            title={hospitalName}
           >
-            {settings?.logo_url && !logoError ? (
+            {resolvedLogoUrl && !logoError ? (
               <img
-                src={resolveImageUrl(settings.logo_url)}
-                alt={settings?.hospital_name || "Logo"}
+                src={resolvedLogoUrl}
+                alt={hospitalName}
                 onError={() => setLogoError(true)}
                 className="w-9 h-9 rounded-xl object-contain bg-white/10 p-1 border border-slate-700 shrink-0"
               />
@@ -268,7 +275,7 @@ export const Sidebar: React.FC = () => {
               }`}
             >
               <span className="font-bold text-sm sm:text-base text-white tracking-tight truncate block whitespace-nowrap">
-                {settings?.hospital_name || "Mir Health"}
+                {hospitalName}
               </span>
               <span className="text-[10px] block text-slate-400 font-sans truncate whitespace-nowrap">
                 {settings?.tagline || "Hospital SaaS"}

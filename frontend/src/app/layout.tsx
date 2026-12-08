@@ -34,7 +34,7 @@ async function getInitialBranding(): Promise<WebsiteSettings | null> {
   try {
     const res = await fetch(`${backendUrl}/api/v1/cms`, {
       cache: "no-store",
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(4000),
     });
     if (res.ok) {
       return await res.json();
@@ -44,7 +44,7 @@ async function getInitialBranding(): Promise<WebsiteSettings | null> {
     try {
       const res = await fetch(`${backendUrl}/api/v1/settings/public`, {
         cache: "no-store",
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(4000),
       });
       if (res.ok) {
         return await res.json();
