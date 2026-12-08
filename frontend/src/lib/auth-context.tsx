@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useRef } from "react";
 import { User, ClinicMembership, ClinicRole, SystemRole } from "@/types";
 import { apiClient, apiFetch, buildApiUrl } from "@/lib/api-client";
 
@@ -30,6 +30,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeClinicId, setActiveClinicId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
+  const authEpochRef = useRef<number>(0);
+
+  const isPublicFrontendPath = (pathname: string): boolean => {
+    return (
+      pathname === "/" ||
+      pathname.startsWith("/login") ||
+      pathname.startsWith("/register") ||
+      pathname.startsWith("/doctors") ||
+      pathname.startsWith("/departments") ||
+      pathname.startsWith("/specialties") ||
+      pathname.startsWith("/nurses") ||
+      pathname.startsWith("/lab-facilities") ||
+      pathname.startsWith("/queue/display") ||
+      pathname.startsWith("/about") ||
+      pathname.startsWith("/contact") ||
+      pathname.startsWith("/health-tips") ||
+      pathname.startsWith("/sample-collection") ||
+      pathname.startsWith("/verify-rx")
+    );
+  };
+
+  const clearLocalStorageAuth = () => {
+    if (typeof window === "undefined") return;
+    localStorage.removeItem("access_token");
+    localStorage.removeItem("token");
+    localStorage.removeItem("refresh_token");
+    localStorage.removeItem("user_info");
+    localStorage.removeItem("user");
+    localStorage.removeItem("active_clinic_id");
+  };
 
   const readLocalStorageAuth = () => {
     if (typeof window === "undefined") return { token: null, user: null, clinicId: null };
@@ -49,6 +79,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = async () => {
+    authEpochRef.current += 1;
     if (typeof window !== "undefined") {
       const accessToken =
         localStorage.getItem("access_token") || localStorage.getItem("token") || null;
@@ -70,12 +101,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Ignore revocation failures; client-side cleanup still runs.
       }
 
-      localStorage.removeItem("access_token");
-      localStorage.removeItem("token");
-      localStorage.removeItem("refresh_token");
-      localStorage.removeItem("user_info");
-      localStorage.removeItem("user");
-      localStorage.removeItem("active_clinic_id");
+      clearLocalStorageAuth();
+      try {
+        sessionStorage.removeItem("auth_session_expired");
+      } catch {}
     }
 
     setToken(null);
@@ -87,6 +116,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   useEffect(() => {
+    const mountEpoch = authEpochRef.current;
     const { token: storedToken, user: storedUser, clinicId: storedClinicId } = readLocalStorageAuth();
 
     if (storedToken) {
@@ -94,41 +124,104 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (storedUser) {
         setUser(storedUser);
         setActiveClinicId(storedClinicId || storedUser.clinic_memberships?.[0]?.clinic_id || null);
+        setIsLoading(false);
+        setIsHydrated(true);
       }
 
       // Background silent verification using strict 60s timeout; preserve cached session if offline
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 60000);
-      apiFetch("/auth/me", {
-        headers: {
-          Authorization: `Bearer ${storedToken}`,
-          ...(storedClinicId ? { "X-Clinic-ID": storedClinicId } : {}),
-        },
-        signal: controller.signal,
-      })
-        .then(async (res) => {
+
+      const verifyOrRefresh = async () => {
+        try {
+          const res = await apiFetch("/auth/me", {
+            headers: {
+              Authorization: `Bearer ${storedToken}`,
+              ...(storedClinicId ? { "X-Clinic-ID": storedClinicId } : {}),
+            },
+            signal: controller.signal,
+          });
+
+          if (authEpochRef.current !== mountEpoch) return;
+
           if (res.status === 401) {
-            logout();
+            const refreshToken = localStorage.getItem("refresh_token");
+            let refreshed = false;
+
+            if (refreshToken) {
+              try {
+                const refreshRes = await apiFetch("/auth/refresh", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ refresh_token: refreshToken }),
+                  signal: controller.signal,
+                });
+                if (authEpochRef.current !== mountEpoch) return;
+                if (refreshRes.ok) {
+                  const data = await refreshRes.json();
+                  if (data?.access_token) {
+                    const resolvedUser: User | null = data.user || storedUser || null;
+                    if (resolvedUser) {
+                      persistAuthSession(
+                        data.access_token,
+                        data.refresh_token || refreshToken,
+                        resolvedUser,
+                        data.active_clinic_id || storedClinicId || undefined
+                      );
+                      refreshed = true;
+                    }
+                  }
+                }
+              } catch {
+                // Fall through to cleanup below
+              }
+            }
+
+            if (!refreshed && authEpochRef.current === mountEpoch) {
+              clearLocalStorageAuth();
+              setToken(null);
+              setUser(null);
+              setActiveClinicId(null);
+
+              const currentPathname = window.location.pathname;
+              if (!isPublicFrontendPath(currentPathname)) {
+                try {
+                  sessionStorage.setItem("auth_session_expired", "1");
+                } catch {}
+                const currentPath = currentPathname + window.location.search;
+                const redirectParam =
+                  currentPath && currentPath !== "/" ? `?redirect=${encodeURIComponent(currentPath)}` : "";
+                window.location.href = `/login${redirectParam}`;
+              }
+            }
           } else if (res.ok) {
             const freshUser = await res.json();
+            if (authEpochRef.current !== mountEpoch) return;
             setUser(freshUser);
-            if (typeof window !== "undefined") {
-              try {
-                localStorage.setItem("user_info", JSON.stringify(freshUser));
-                localStorage.setItem("user", JSON.stringify(freshUser));
-              } catch (e) {}
-            }
+            setActiveClinicId(
+              storedClinicId || freshUser.clinic_memberships?.[0]?.clinic_id || null
+            );
+            try {
+              localStorage.setItem("user_info", JSON.stringify(freshUser));
+              localStorage.setItem("user", JSON.stringify(freshUser));
+            } catch {}
           }
-        })
-        .catch(() => {
+        } catch {
           // Network offline / unreachable: preserve cached session safely, NEVER logout
-        })
-        .finally(() => {
+        } finally {
           clearTimeout(timeoutId);
-        });
+          if (authEpochRef.current === mountEpoch) {
+            setIsLoading(false);
+            setIsHydrated(true);
+          }
+        }
+      };
+
+      verifyOrRefresh();
+    } else {
+      setIsLoading(false);
+      setIsHydrated(true);
     }
-    setIsLoading(false);
-    setIsHydrated(true);
 
     // Cross-tab authentication synchronization
     const handleStorageChange = (e: StorageEvent) => {
@@ -144,7 +237,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setToken(fresh.token);
           setUser(fresh.user);
           setActiveClinicId(fresh.clinicId || fresh.user.clinic_memberships?.[0]?.clinic_id || null);
-        } else if (!fresh.token && !fresh.user) {
+        } else if (!fresh.token) {
           setToken(null);
           setUser(null);
           setActiveClinicId(null);
@@ -162,6 +255,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     userData: User,
     defaultClinicId?: string
   ): User => {
+    authEpochRef.current += 1;
     localStorage.setItem("access_token", accessToken);
     localStorage.setItem("token", accessToken);
     localStorage.setItem("refresh_token", refreshToken || "");
@@ -173,7 +267,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     if (selectedClinicId) {
       localStorage.setItem("active_clinic_id", selectedClinicId);
+    } else {
+      localStorage.removeItem("active_clinic_id");
     }
+
+    try {
+      sessionStorage.removeItem("auth_session_expired");
+    } catch {}
 
     setToken(accessToken);
     setUser(userData);

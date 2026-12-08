@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
@@ -49,8 +49,15 @@ function LoginFormContent() {
 
   const initialTab = searchParams.get("tab") === "register" ? "register" : "login";
   const rawRedirect = searchParams.get("redirect") || searchParams.get("next");
-  const redirectUrl = rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") && rawRedirect !== "/login" ? rawRedirect : null;
+  const redirectUrl =
+    rawRedirect &&
+    rawRedirect.startsWith("/") &&
+    !rawRedirect.startsWith("//") &&
+    !rawRedirect.startsWith("/login")
+      ? rawRedirect
+      : null;
   const [activeTab, setActiveTab] = useState<"login" | "register">(initialTab);
+  const redirectFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Login form state
   const [selectedRole, setSelectedRole] = useState<string | null>("Admin");
@@ -103,6 +110,24 @@ function LoginFormContent() {
       setActiveTab("register");
     }
   }, [searchParams]);
+
+  // Only show the "Session expired or unauthorized" banner when an actual logged-in session expired
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const wasExpired = sessionStorage.getItem("auth_session_expired") === "1";
+      if (wasExpired) {
+        sessionStorage.removeItem("auth_session_expired");
+        setLoginError("Session expired or unauthorized. Please log in again.");
+      }
+    } catch {}
+
+    return () => {
+      if (redirectFallbackTimerRef.current) {
+        clearTimeout(redirectFallbackTimerRef.current);
+      }
+    };
+  }, []);
 
   // Live password criteria for registration
   const regPwCriteria = {
@@ -225,6 +250,19 @@ function LoginFormContent() {
         timeoutPromise,
       ]);
 
+      // Ensure auth token & user state are persisted and React state is flushed before navigating
+      if (typeof window !== "undefined") {
+        const persistedToken = localStorage.getItem("access_token") || localStorage.getItem("token");
+        const persistedUser = localStorage.getItem("user_info") || localStorage.getItem("user");
+        if (!persistedToken || !persistedUser) {
+          throw new Error("Failed to persist authentication session. Please try again.");
+        }
+        try {
+          sessionStorage.removeItem("auth_session_expired");
+        } catch {}
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
       let targetPath = "/dashboard";
       if (redirectUrl) {
         targetPath = redirectUrl;
@@ -245,7 +283,10 @@ function LoginFormContent() {
       }
 
       router.replace(targetPath);
-      setTimeout(() => {
+      if (redirectFallbackTimerRef.current) {
+        clearTimeout(redirectFallbackTimerRef.current);
+      }
+      redirectFallbackTimerRef.current = setTimeout(() => {
         if (typeof window !== "undefined" && window.location.pathname === "/login") {
           window.location.href = targetPath;
         }
@@ -353,10 +394,34 @@ function LoginFormContent() {
         timeoutPromise,
       ]);
 
-      await login(data.access_token, data.refresh_token, data.user, data.active_clinic_id);
+      if (!data?.access_token) {
+        throw new Error("Registration succeeded, but no access token was returned.");
+      }
+
+      const resolvedUser =
+        data.user ||
+        (await apiClient<any>("/auth/me", {
+          timeout: 60000,
+          headers: {
+            Authorization: `Bearer ${data.access_token}`,
+            ...(data.active_clinic_id ? { "X-Clinic-ID": data.active_clinic_id } : {}),
+          },
+        }));
+
+      await login(data.access_token, data.refresh_token || "", resolvedUser, data.active_clinic_id);
+      if (typeof window !== "undefined") {
+        try {
+          sessionStorage.removeItem("auth_session_expired");
+        } catch {}
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
       const targetPath = redirectUrl || "/patient/dashboard";
       router.replace(targetPath);
-      setTimeout(() => {
+      if (redirectFallbackTimerRef.current) {
+        clearTimeout(redirectFallbackTimerRef.current);
+      }
+      redirectFallbackTimerRef.current = setTimeout(() => {
         if (typeof window !== "undefined" && window.location.pathname === "/login") {
           window.location.href = targetPath;
         }

@@ -37,7 +37,7 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
   externalSyncKey = 0,
 }) => {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [doctorPage, setDoctorPage] = useState<number>(1);
@@ -184,7 +184,13 @@ export const DoctorDirectory: React.FC<DoctorDirectoryProps> = ({
   // Handle Book Appointment Click
   const handleBookClick = (docId: string) => {
     const targetUrl = `/dashboard/appointments/book?doctorId=${docId}`;
-    if (user) {
+    const hasSession = Boolean(
+      user ||
+        token ||
+        (typeof window !== "undefined" &&
+          (localStorage.getItem("access_token") || localStorage.getItem("token")))
+    );
+    if (hasSession) {
       router.push(targetUrl);
     } else {
       router.push(`/login?redirect=${encodeURIComponent(targetUrl)}`);

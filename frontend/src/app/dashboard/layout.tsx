@@ -14,18 +14,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { prefs } = useThemeCustomizer();
   const router = useRouter();
 
+  const storedToken =
+    typeof window !== "undefined" && isHydrated
+      ? localStorage.getItem("access_token") || localStorage.getItem("token")
+      : null;
+
   useEffect(() => {
     if (!isLoading && isHydrated) {
-      const storedToken =
-        typeof window !== "undefined"
-          ? (localStorage.getItem("access_token") || localStorage.getItem("token"))
-          : null;
       if (!user && !token && !storedToken) {
         const redirect = encodeURIComponent(window.location.pathname + window.location.search);
-        router.push(`/login?redirect=${redirect}`);
+        router.replace(`/login?redirect=${redirect}`);
       }
     }
-  }, [user, token, isLoading, isHydrated, router]);
+  }, [user, token, storedToken, isLoading, isHydrated, router]);
 
   if (isLoading || !isHydrated) {
     return (
@@ -39,7 +40,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }
 
   if (!user && !token) {
-    return null;
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto"></div>
+          <p className="text-sm text-slate-500 font-medium">
+            {storedToken ? "Restoring session..." : "Redirecting to login..."}
+          </p>
+        </div>
+      </div>
+    );
   }
 
   const desktopPadClass =

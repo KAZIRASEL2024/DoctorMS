@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, Suspense } from "react";
+import React, { useState, useEffect, useMemo, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
@@ -116,7 +116,23 @@ function BookAppointmentContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
-  const { user, currentRole } = useAuth();
+  const { user, token, currentRole, isLoading: authLoading, isHydrated, isAuthLoading } = useAuth();
+
+  const storedToken =
+    typeof window !== "undefined" && isHydrated
+      ? localStorage.getItem("access_token") || localStorage.getItem("token")
+      : null;
+
+  const isAuthReady = isHydrated && !authLoading && !isAuthLoading && Boolean(token || user);
+
+  useEffect(() => {
+    if (!isAuthLoading && isHydrated) {
+      if (!user && !token && !storedToken) {
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+        router.replace(`/login?redirect=${redirect}`);
+      }
+    }
+  }, [user, token, storedToken, isAuthLoading, isHydrated, router]);
 
   const isStaffOrAdmin =
     user?.system_role === "SUPER_ADMIN" ||
@@ -170,7 +186,7 @@ function BookAppointmentContent() {
 
   const dhakaToday = getDhakaTodayYYYYMMDD();
 
-  const setFieldError = (field: string, message: string | null) => {
+  const setFieldError = useCallback((field: string, message: string | null) => {
     setErrors((prev) => {
       const next = { ...prev };
       if (message) {
@@ -180,12 +196,13 @@ function BookAppointmentContent() {
       }
       return next;
     });
-  };
+  }, []);
 
   // 1. Fetch Doctors
   const { data: rawDoctors, isLoading: loadingDoctors } = useQuery<RawList>({
     queryKey: ["doctors"],
     queryFn: () => apiClient<RawList>("/doctors"),
+    enabled: isAuthReady,
   });
 
   const doctors: DoctorProfile[] = useMemo(() => normalizeList(rawDoctors), [rawDoctors]);
@@ -219,7 +236,7 @@ function BookAppointmentContent() {
   const { data: rawPatients, isLoading: loadingPatients } = useQuery<RawList>({
     queryKey: ["patients-lookup"],
     queryFn: () => apiClient<RawList>("/patients?limit=100"),
-    enabled: isStaffOrAdmin,
+    enabled: isAuthReady && isStaffOrAdmin,
   });
 
   const patientsList: Patient[] = useMemo(() => normalizeList(rawPatients), [rawPatients]);
@@ -229,7 +246,7 @@ function BookAppointmentContent() {
     queryKey: ["preloaded-patient-booking", queryPatientId],
     queryFn: () =>
       apiClient<Patient>(`/admin/patients/${encodeURIComponent(queryPatientId)}/full-profile`),
-    enabled: !!queryPatientId && !selectedPatientId,
+    enabled: isAuthReady && !isPatientUser && !!queryPatientId && !selectedPatientId,
     retry: 1,
   });
 
@@ -245,7 +262,7 @@ function BookAppointmentContent() {
   const { data: myPatientProfile } = useQuery<Patient | null>({
     queryKey: ["my-patient-profile", user?.id],
     queryFn: () => apiClient<Patient>("/patients/me"),
-    enabled: isPatientUser && !selectedPatientId,
+    enabled: isAuthReady && isPatientUser && !selectedPatientId,
     retry: false,
   });
 
@@ -284,7 +301,7 @@ function BookAppointmentContent() {
       apiClient<AvailableSlotsResponse>(`/doctors/${selectedDoctorId}/slots`, {
         params: { date: appointmentDate },
       }),
-    enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
+    enabled: isAuthReady && !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
   });
 
   // 6. Fetch Booked Slots across all patients for (selectedDoctorId, appointmentDate)
@@ -297,7 +314,7 @@ function BookAppointmentContent() {
           date: appointmentDate,
         },
       }),
-    enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
+    enabled: isAuthReady && !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
   });
 
   // 6b. Fetch Existing Appointments (staff/doctor context fallback)
@@ -311,7 +328,7 @@ function BookAppointmentContent() {
           end_date: appointmentDate,
         },
       }),
-    enabled: !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
+    enabled: isAuthReady && !!selectedDoctorId && !!appointmentDate && !doctorLeaveOnDate,
   });
 
   // 6b. Fetch selected patient's existing appointments to block duplicate active bookings per doctor
@@ -321,7 +338,7 @@ function BookAppointmentContent() {
       apiClient<RawList>("/appointments", {
         params: selectedPatientId ? { patient_id: selectedPatientId } : undefined,
       }),
-    enabled: isPatientUser || !!selectedPatientId,
+    enabled: isAuthReady && (isPatientUser || !!selectedPatientId),
   });
 
   const activeApptByDoctorId = useMemo(() => {
@@ -592,6 +609,15 @@ function BookAppointmentContent() {
       setIsSubmitting(false);
     }
   };
+
+  if (isAuthLoading || !isHydrated || (!user && !token)) {
+    return (
+      <div className="py-20 text-center">
+        <div className="w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+        <p className="text-xs text-slate-400">Verifying session...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto">

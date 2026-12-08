@@ -57,21 +57,50 @@ export async function apiFetch(endpoint: string, options: FetchOptions = {}): Pr
 }
 
 let isRedirectingToLogin = false;
+let refreshPromise: Promise<string | null> | null = null;
 
 const isPublicRoute = (rawUrl: string) => {
-  const lower = rawUrl.toLowerCase();
+  try {
+    const pathname = new URL(rawUrl, "http://localhost").pathname.toLowerCase();
+    const apiPath = pathname.replace(/^\/api\/v1/, "");
+    return (
+      apiPath === "/public" ||
+      apiPath.startsWith("/public/") ||
+      apiPath === "/settings/public" ||
+      apiPath === "/auth/login" ||
+      apiPath === "/auth/register" ||
+      apiPath === "/auth/patient-register" ||
+      apiPath === "/auth/refresh" ||
+      apiPath === "/cms" ||
+      apiPath.startsWith("/cms/") ||
+      apiPath === "/specialties" ||
+      apiPath.startsWith("/specialties/") ||
+      apiPath === "/doctors" ||
+      apiPath === "/doctors/public" ||
+      apiPath.startsWith("/lab-tests") ||
+      apiPath.startsWith("/queue/live")
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isPublicFrontendPage = (pathname: string) => {
   return (
-    lower.includes("/public") ||
-    lower.includes("/settings/public") ||
-    lower.includes("/auth/login") ||
-    lower.includes("/auth/register") ||
-    lower.includes("/auth/patient-register") ||
-    lower.includes("/cms") ||
-    lower.includes("/specialties") ||
-    lower.includes("/doctors") ||
-    lower.includes("/nurses") ||
-    lower.includes("/lab-tests") ||
-    lower.includes("/queue/live")
+    pathname === "/" ||
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/register") ||
+    pathname.startsWith("/doctors") ||
+    pathname.startsWith("/departments") ||
+    pathname.startsWith("/specialties") ||
+    pathname.startsWith("/nurses") ||
+    pathname.startsWith("/lab-facilities") ||
+    pathname.startsWith("/queue/display") ||
+    pathname.startsWith("/about") ||
+    pathname.startsWith("/contact") ||
+    pathname.startsWith("/health-tips") ||
+    pathname.startsWith("/sample-collection") ||
+    pathname.startsWith("/verify-rx")
   );
 };
 
@@ -105,11 +134,11 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
   const timeoutMs = options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS;
 
   // Perform a single fetch with the given init, enforcing the request timeout.
-  async function doFetch(init: RequestInit): Promise<Response> {
+  async function doFetch(init: RequestInit, targetUrl: string = url): Promise<Response> {
     const ctrl = new AbortController();
     const tId = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
-      return await fetch(url, { ...init, signal: init.signal ?? ctrl.signal });
+      return await fetch(targetUrl, { ...init, signal: init.signal ?? ctrl.signal });
     } catch (err: any) {
       if (err?.name === "AbortError") {
         throw new Error(
@@ -136,20 +165,14 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
 
   // 401 handling with silent token refresh before forcing a login redirect.
   if (response.status === 401 && typeof window !== "undefined") {
+    const hadToken = !!token;
     const isPublic = isPublicRoute(url);
     const isAuthMe = url.includes("/auth/me");
     const isRefresh = url.includes("/auth/refresh");
-    const isPublicPage =
-      window.location.pathname === "/" ||
-      window.location.pathname.startsWith("/login") ||
-      window.location.pathname.startsWith("/register") ||
-      window.location.pathname.startsWith("/specialties") ||
-      window.location.pathname.startsWith("/nurses") ||
-      window.location.pathname.startsWith("/lab-facilities") ||
-      window.location.pathname.startsWith("/queue/display");
+    const isPublicPage = isPublicFrontendPage(window.location.pathname);
 
     const shouldWipeSession =
-      token &&
+      hadToken &&
       !isPublic &&
       (isAuthMe || !isPublicPage) &&
       !window.location.pathname.startsWith("/login");
@@ -163,33 +186,54 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
       !isAuthMe &&
       !isRedirectingToLogin;
 
-    if (canRefresh) {
+    if (canRefresh && refreshToken) {
       try {
-        const refreshRes = await doFetch({
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refresh_token: refreshToken }),
-        });
-        if (refreshRes.ok) {
-          const data = await refreshRes.json();
-          if (data?.access_token) {
-            localStorage.setItem("access_token", data.access_token);
-            localStorage.setItem("token", data.access_token);
-            if (data.refresh_token) {
-              localStorage.setItem("refresh_token", data.refresh_token);
+        if (!refreshPromise) {
+          refreshPromise = (async () => {
+            try {
+              const refreshRes = await doFetch(
+                {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ refresh_token: refreshToken }),
+                },
+                buildApiUrl("/auth/refresh")
+              );
+              if (!refreshRes.ok) return null;
+              const data = await refreshRes.json();
+              if (data?.access_token) {
+                localStorage.setItem("access_token", data.access_token);
+                localStorage.setItem("token", data.access_token);
+                if (data.refresh_token) {
+                  localStorage.setItem("refresh_token", data.refresh_token);
+                }
+                if (data.user) {
+                  localStorage.setItem("user_info", JSON.stringify(data.user));
+                  localStorage.setItem("user", JSON.stringify(data.user));
+                }
+                return data.access_token as string;
+              }
+              return null;
+            } catch {
+              return null;
+            } finally {
+              refreshPromise = null;
             }
-            // Retry the original request once with the fresh access token.
-            const retryHeaders: Record<string, string> = { ...headers };
-            retryHeaders["Authorization"] = `Bearer ${data.access_token}`;
-            response = await doFetch({ ...options, headers: retryHeaders });
-          }
+          })();
+        }
+
+        const freshAccessToken = await refreshPromise;
+        if (freshAccessToken) {
+          const retryHeaders: Record<string, string> = { ...headers };
+          retryHeaders["Authorization"] = `Bearer ${freshAccessToken}`;
+          response = await doFetch({ ...options, headers: retryHeaders });
         }
       } catch {
         // Fall through to session wipe below.
       }
     }
 
-    // Only wipe + redirect if we still have an unrecovered 401 on a protected route.
+    // Only wipe + redirect if an actual logged-in session existed and failed with unrecovered 401.
     if (response.status === 401 && shouldWipeSession && !isRedirectingToLogin) {
       isRedirectingToLogin = true;
       localStorage.removeItem("access_token");
@@ -198,6 +242,9 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
       localStorage.removeItem("user_info");
       localStorage.removeItem("user");
       localStorage.removeItem("active_clinic_id");
+      try {
+        sessionStorage.setItem("auth_session_expired", "1");
+      } catch {}
 
       const currentPath = window.location.pathname + window.location.search;
       const redirectParam = currentPath && currentPath !== "/" ? `?redirect=${encodeURIComponent(currentPath)}` : "";
@@ -205,7 +252,11 @@ export async function apiClient<T>(endpoint: string, options: FetchOptions = {})
     }
 
     if (response.status === 401) {
-      throw new Error("Session expired or unauthorized. Please log in again.");
+      throw new Error(
+        hadToken
+          ? "Session expired or unauthorized. Please log in again."
+          : "Authentication required. Please log in."
+      );
     }
   }
 

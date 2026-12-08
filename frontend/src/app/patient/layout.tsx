@@ -14,20 +14,22 @@ export default function PatientLayout({ children }: { children: React.ReactNode 
   const { prefs } = useThemeCustomizer();
   const router = useRouter();
 
+  const storedToken =
+    typeof window !== "undefined" && isHydrated
+      ? localStorage.getItem("access_token") || localStorage.getItem("token")
+      : null;
+
   useEffect(() => {
     // Only redirect if hydration is complete and no credentials exist in state or storage
     if (!isLoading && isHydrated) {
-      const storedToken =
-        typeof window !== "undefined"
-          ? (localStorage.getItem("access_token") || localStorage.getItem("token"))
-          : null;
       if (!user && !token && !storedToken) {
-        router.push("/login");
+        const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+        router.replace(`/login?redirect=${redirect}`);
       }
     }
-  }, [user, token, isLoading, isHydrated, router]);
+  }, [user, token, storedToken, isLoading, isHydrated, router]);
 
-  if (isLoading || !isHydrated) {
+  if (isLoading || !isHydrated || (!user && !token)) {
     return (
       <div className="h-screen w-screen flex items-center justify-center bg-slate-50">
         <div className="text-center space-y-3">
@@ -37,8 +39,6 @@ export default function PatientLayout({ children }: { children: React.ReactNode 
       </div>
     );
   }
-
-  if (!user && !token) return null;
 
   const desktopPadClass =
     prefs.sidebarType === "horizontal"
